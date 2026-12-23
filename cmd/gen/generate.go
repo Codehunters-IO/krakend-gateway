@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-
-	"gopkg.in/yaml.v3"
 )
 
 // Output wraps the endpoint list in an object because KrakenD's Flexible
@@ -30,8 +28,8 @@ func Generate(in []byte) ([]byte, error) {
 // indentation and no trailing newline — the committed endpoints.json must
 // stay byte-identical, so that contract is binding, not cosmetic.
 func GenerateWithProducts(in []byte, products []string) ([]byte, error) {
-	var spec Spec
-	if err := yaml.Unmarshal(in, &spec); err != nil {
+	spec, err := decodeStrict(in)
+	if err != nil {
 		return nil, err
 	}
 	if errs := Validate(spec); len(errs) > 0 {

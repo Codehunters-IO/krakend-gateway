@@ -1,5 +1,13 @@
 package main
 
+import (
+	"bytes"
+	"fmt"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
 // Backend maps a logical key to a default host and the envvar that overrides it.
 type Backend struct {
 	HostDefault string `yaml:"host_default" json:"host_default"`
@@ -9,9 +17,12 @@ type Backend struct {
 // Product groups endpoints that belong to one application. Prefix is prepended to
 // the exposed path only, never to url_pattern, so the backend never sees it.
 // Backend is the default for the product's endpoints; an endpoint may override it.
+// NoEdgeCache marks a product whose responses must never be cacheable at the
+// edge; Validate then requires every endpoint of it to be output_encoding no-op.
 type Product struct {
-	Prefix  string `yaml:"prefix"`
-	Backend string `yaml:"backend"`
+	Prefix      string `yaml:"prefix"`
+	Backend     string `yaml:"backend"`
+	NoEdgeCache bool   `yaml:"no_edge_cache"`
 }
 
 // Defaults are applied to endpoints that omit the corresponding field.
@@ -59,10 +70,33 @@ type Endpoint struct {
 	RolesWaiver         string     `yaml:"roles_waiver" json:"-"`
 }
 
-// Spec is the full endpoints.yaml document.
+// Spec is the full endpoints.yaml document. Extensions collects every top-level
+// key the struct does not name; decodeStrict accepts only x-* keys there (anchor
+// scaffolding such as x-header-sets) and rejects anything else.
 type Spec struct {
-	Products  map[string]Product `yaml:"products"`
-	Backends  map[string]Backend `yaml:"backends"`
-	Defaults  Defaults           `yaml:"defaults"`
-	Endpoints []Endpoint         `yaml:"endpoints"`
+	Extensions map[string]any     `yaml:",inline"`
+	Products   map[string]Product `yaml:"products"`
+	Backends   map[string]Backend `yaml:"backends"`
+	Defaults   Defaults           `yaml:"defaults"`
+	Endpoints  []Endpoint         `yaml:"endpoints"`
+}
+
+// decodeStrict decodes a route spec and fails on any key it does not know.
+// A plain yaml.Unmarshal accepted `cache_ttl: 60s` on an endpoint with no error
+// (probed 2026-12-23): an edge-cache setting that reads as applied while the
+// generator dropped it. KnownFields turns that into a build failure; the inline
+// Extensions map is the one escape hatch, and only for x-* keys.
+func decodeStrict(raw []byte) (Spec, error) {
+	var s Spec
+	d := yaml.NewDecoder(bytes.NewReader(raw))
+	d.KnownFields(true)
+	if err := d.Decode(&s); err != nil {
+		return Spec{}, err
+	}
+	for k := range s.Extensions {
+		if !strings.HasPrefix(k, "x-") {
+			return Spec{}, fmt.Errorf("unknown top-level key %q", k)
+		}
+	}
+	return s, nil
 }

@@ -4,8 +4,9 @@
 # krakend.tmpl ranges over at render time. Endpoints with `auth: public` are the
 # ones added to the JWT plugin's skip_paths — never edit that list by hand.
 #
-# Anything under x-* is anchor scaffolding for this file only; the generator
-# ignores unknown top-level keys.
+# Anything under x-* is anchor scaffolding for this file only. The generator
+# decodes strictly: x-* is the only unknown top-level key it accepts, and an
+# unknown endpoint key (cache_ttl, extra_config, ...) fails the build.
 #
 # WHAT BELONGS HERE. Only the platform's own surface: the OIDC and session flow
 # that issues the credential this gateway validates. Application routes were
