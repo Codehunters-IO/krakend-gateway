@@ -36,8 +36,11 @@ krakend-gateway/
 │   └── build/                        # Plugins compilados (.so)
 ├── scripts/
 │   └── check-plugin-chain-order.sh   # Guarda el orden del chain (ver docs/session-flow.md)
+├── docker/
+│   └── entrypoint.sh                 # Pre-flight de plugins + merge de specs montadas, antes de servir
 ├── docs/
 │   ├── adr/                          # Architectural Decision Records (MADR)
+│   ├── loading-application-routes.md # Specs de aplicacion montadas y mergeadas al arrancar
 │   └── session-flow.md               # Flujo de sesion, contrato Valkey y runbook
 ├── certs/                            # Certs de desarrollo (make tls-dev-cert)
 ├── Dockerfile                        # Build multi-stage (produccion)
@@ -46,6 +49,10 @@ krakend-gateway/
 ```
 
 Decisiones arquitectonicas: ver [`docs/adr/`](docs/adr/README.md).
+
+La imagen no sirve si un plugin no carga, y las rutas de cada aplicacion no se
+compilan en ella: se montan y se mergean al arrancar (`SPEC_DIR`, `PRODUCTS`). Ver
+[`docs/loading-application-routes.md`](docs/loading-application-routes.md).
 
 ## Quick Start
 
