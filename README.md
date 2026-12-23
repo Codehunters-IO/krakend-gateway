@@ -194,6 +194,7 @@ make build
 | `make ports-check` | Falla si compose publica un puerto que nada sirve dentro del contenedor |
 | `make smoke-headers` | Arranca el gateway y comprueba las cabeceras de seguridad en una respuesta real (ADR-0001) |
 | `make plugins-loaded` | Falla si el gateway en marcha no registro los cinco plugins |
+| `make plugins-fail-closed` | Arranca la imagen construida sin `jwt-headers.so` y con uno roto, y comprueba que no sirve ninguna ruta |
 | `make gen` | Regenera `config/settings/endpoints.json` desde `endpoints.yaml` |
 | `make gen PRODUCTS=a,b` | Regenera cargando solo esos productos |
 | `make gen-check` | Falla si `endpoints.json` esta desincronizado con `endpoints.yaml` |

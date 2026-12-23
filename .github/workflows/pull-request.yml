@@ -119,6 +119,30 @@ jobs:
       - name: Assert the headers on a real response
         run: make smoke-headers
 
+  # EDGE-02 / D-10: an edge whose auth plugin cannot load serves nothing.
+  # KrakenD alone fails open on a missing or broken .so and serves every route
+  # without a JWT check; the image's entrypoint refuses to start instead. This
+  # job builds the real image, starts it with jwt-headers.so deleted and with it
+  # replaced by garbage, and asserts the container exits, the plugins-loaded
+  # gate fails, and a stub backend behind the sample application route counted
+  # zero requests. Controls with the intact image keep the zeros meaningful.
+  plugins-fail-closed:
+    name: Plugin fail-closed gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # TLS is on in config/settings/tls.json, so the edge needs a certificate
+      # to boot in the positive controls.
+      - name: Generate the development certificate
+        run: make tls-dev-cert
+
+      - name: Build the edge image
+        run: make build
+
+      - name: Prove a broken plugin means no route is served
+        run: make plugins-fail-closed
+
   # ci-templates has no Go workflow — its stacks are java, contracts, krakend,
   # nginx and react — and the krakend ones only build the image and audit the
   # configuration. So the plugins' own tests ran nowhere: 34 of them when this
