@@ -23,6 +23,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEMPLATE="$ROOT_DIR/config/krakend.tmpl"
 COMPOSE="$ROOT_DIR/docker-compose.yml"
 ENV_EXAMPLE="$ROOT_DIR/.env.example"
+ENTRYPOINT="$ROOT_DIR/docker/entrypoint.sh"
 SETTINGS_DIR="$ROOT_DIR/config/settings"
 
 # Variables the template reads that compose deliberately does not pass, each
@@ -68,9 +69,10 @@ echo "check-template-env: OK ($checked template variables, every one reachable f
 # file rather than setting a variable, and the two that looked like the way to
 # do it did nothing. Checking one direction only would have missed that.
 #
-# A variable counts as read when the template names it literally, or when it is
+# A variable counts as read when the template names it literally, when it is
 # a backend host name, which the template reads as `env $e.host_env` with the
-# NAMES living in endpoints.json.
+# NAMES living in endpoints.json, or when the image's entrypoint reads it before
+# the template is ever rendered (SPEC_DIR, PRODUCTS: the spec merge).
 RENDERER_OWN=("FC_ENABLE" "FC_SETTINGS" "FC_OUT" "FC_PARTIALS")
 
 read_by_template() {
@@ -80,6 +82,7 @@ read_by_template() {
   done
   grep -q "env \"$var\"" "$TEMPLATE" && return 0
   grep -q "\"host_env\"[[:space:]]*:[[:space:]]*\"$var\"" "$SETTINGS_DIR"/*.json 2>/dev/null && return 0
+  grep -q "\${${var}[:}]" "$ENTRYPOINT" 2>/dev/null && return 0
   return 1
 }
 
@@ -96,8 +99,8 @@ if (( ${#orphans[@]} )); then
   echo "  docker-compose.yml passes these, and nothing reads them:" >&2
   printf '    %s\n' "${orphans[@]}" >&2
   echo "  A variable nobody reads is an override that looks like the way to" >&2
-  echo "  change something and is not. Wire it into config/krakend.tmpl, or" >&2
-  echo "  remove it from compose." >&2
+  echo "  change something and is not. Wire it into config/krakend.tmpl or" >&2
+  echo "  docker/entrypoint.sh, or remove it from compose." >&2
   exit 1
 fi
 

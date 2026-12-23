@@ -189,6 +189,7 @@ make build
 | `make settings-check` | Falla si `settings/` declara una clave que el template no lee |
 | `make template-env-check` | Falla si el template lee una envvar que compose no pasa, si compose pasa una que nadie lee, si `.env.example` no documenta una que compose acepta, o si un flag booleano no renderiza booleano |
 | `make authz-check` | Falla si dos reglas de roles se solapan, donde el plugin las uniria |
+| `make gen-sample` | Mergea la spec de aplicacion de ejemplo con la de plataforma, como hace la imagen al arrancar |
 | `make plugin-test-counts` | Falla si el contador de tests por plugin del README deriva de las suites reales |
 | `make ports-check` | Falla si compose publica un puerto que nada sirve dentro del contenedor |
 | `make smoke-headers` | Arranca el gateway y comprueba las cabeceras de seguridad en una respuesta real (ADR-0001) |
@@ -311,8 +312,9 @@ Diez capas de validacion en total:
    `jwks_url` del mismo realm, y nada de issuers hardcodeados en el template.
 5. **`scripts/check-settings-orphan-keys.sh`** — ninguna clave de `settings/` que el
    template no lea.
-6. **`scripts/check-endpoint-authorization.sh`** — ningun par de reglas de roles que se
-   solapen, porque el plugin las une y `any_of` deja ganar a la mas permisiva.
+6. **`make authz-check`** (`cmd/gen -check`) — ningun par de reglas de roles que se
+   solapen, porque el plugin las une y `any_of` deja ganar a la mas permisiva. Corre
+   sobre el conjunto mergeado, asi que cubre tambien las specs de aplicacion.
 7. **`scripts/check-template-env.sh`** — ninguna envvar que el template lea y compose
    no pase, ninguna que compose pase y nadie lea, ninguna que compose acepte y
    `.env.example` no documente, y los flags booleanos renderizan booleanos.

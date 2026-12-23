@@ -42,6 +42,12 @@ jobs:
       - name: Test the generator
         run: cd cmd/gen && go test ./...
 
+      # CI cannot see any application repository, so the sample spec stands in
+      # for one: it proves the platform spec and an application spec merge
+      # under the edge rules, as the image entrypoint does at startup.
+      - name: Merge the sample application spec
+        run: make gen-sample
+
       - name: Install jq
         run: |
           command -v jq >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq jq; }
