@@ -28,13 +28,12 @@ func Generate(in []byte) ([]byte, error) {
 // indentation and no trailing newline — the committed endpoints.json must
 // stay byte-identical, so that contract is binding, not cosmetic.
 func GenerateWithProducts(in []byte, products []string) ([]byte, error) {
-	spec, err := decodeStrict(in)
-	if err != nil {
-		return nil, err
-	}
-	if errs := Validate(spec); len(errs) > 0 {
-		return nil, errors.Join(errs...)
-	}
+	return GenerateSpecs([]NamedSpec{{Name: "endpoints.yaml", Raw: in}}, products)
+}
+
+// render normalizes a validated spec, applies the product filter and emits the
+// JSON document.
+func render(spec Spec, products []string) ([]byte, error) {
 	out := Output{Endpoints: Normalize(spec)}
 	if len(products) > 0 {
 		if err := checkProductsExist(spec, products); err != nil {

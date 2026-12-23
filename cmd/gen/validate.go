@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -30,12 +32,15 @@ func Validate(spec Spec) []error {
 	var errs []error
 	for name, p := range spec.Products {
 		if !validPrefix(p.Prefix) {
-			errs = append(errs, fmt.Errorf("product[%s]: invalid prefix %q", name, p.Prefix))
+			errs = append(errs, fmt.Errorf("%sproduct[%s]: invalid prefix %q", originPrefix(p.Origin), name, p.Prefix))
 		}
 	}
-	seen := map[string]bool{}
+	seen := map[string]string{}
 	for i, e := range spec.Endpoints {
 		where := fmt.Sprintf("endpoint[%d] %s %s", i, e.Method, e.Path)
+		if e.Origin != "" {
+			where = fmt.Sprintf("%s %s %s", e.Origin, e.Method, e.Path)
+		}
 		if e.Path == "" || !strings.HasPrefix(e.Path, "/") {
 			errs = append(errs, fmt.Errorf("%s: invalid path", where))
 		}
@@ -56,6 +61,16 @@ func Validate(spec Spec) []error {
 		}
 		if len(e.InputHeaders) == 0 {
 			errs = append(errs, fmt.Errorf("%s: input_headers required", where))
+		}
+		errs = append(errs, checkInputHeaders(where, e)...)
+		if p := spec.Products[e.Product]; p.NoEdgeCache && effectiveOutputEncoding(spec, e) != "no-op" {
+			// lura sets Cache-Control: public, max-age=<cache_ttl> on a response only
+			// when it carries decoded data; a no-op endpoint never does, so no-op is
+			// the one encoding that cannot be cached at the edge whatever service
+			// cache_ttl says.
+			errs = append(errs, fmt.Errorf("%s: product %q is no_edge_cache, so output_encoding must be "+
+				"no-op (got %q): decoded responses get an edge Cache-Control", where, e.Product,
+				effectiveOutputEncoding(spec, e)))
 		}
 		if e.Auth != "public" && e.Auth != "protected" {
 			errs = append(errs, fmt.Errorf("%s: invalid auth %q", where, e.Auth))
@@ -96,10 +111,137 @@ func Validate(spec Spec) []error {
 		// prefixes it is a real collision, and KrakenD would silently serve whichever
 		// endpoint it saw first.
 		key := e.Method + " " + exposedPath(spec, e)
-		if seen[key] {
-			errs = append(errs, fmt.Errorf("%s: duplicate endpoint", where))
+		if first, dup := seen[key]; dup {
+			errs = append(errs, fmt.Errorf("%s: duplicate endpoint (first declared at %s)", where, first))
+		} else {
+			seen[key] = where
 		}
-		seen[key] = true
+	}
+	return append(errs, checkRoleOverlap(spec)...)
+}
+
+func originPrefix(origin string) string {
+	if origin == "" {
+		return ""
+	}
+	return origin + " "
+}
+
+// checkInputHeaders rejects header passthrough the edge cannot vouch for.
+// "*" forwards every caller-controlled header, identity ones included, in any
+// product. Cookie on a protected application route forwards the session id,
+// which is a bearer credential: only the platform's own session flow reads it.
+func checkInputHeaders(where string, e Endpoint) []error {
+	var errs []error
+	for _, h := range e.InputHeaders {
+		if strings.TrimSpace(h) == "*" {
+			errs = append(errs, fmt.Errorf("%s: input_headers must not contain \"*\"; list each header", where))
+		}
+		if strings.EqualFold(strings.TrimSpace(h), "Cookie") && e.Product != "platform" && e.Auth == "protected" {
+			errs = append(errs, fmt.Errorf("%s: Cookie must not reach an application backend on a protected "+
+				"route; the session id is a bearer credential", where))
+		}
 	}
 	return errs
+}
+
+func effectiveOutputEncoding(spec Spec, e Endpoint) string {
+	if e.OutputEncoding != "" {
+		return e.OutputEncoding
+	}
+	return spec.Defaults.OutputEncoding
+}
+
+// roleVariant is one distinct rule as the plugin sees it: claim plus sorted roles.
+type roleVariant struct {
+	Claim string
+	AnyOf string
+}
+
+var pathParam = regexp.MustCompile(`\{[^}]+\}`)
+
+// checkRoleOverlap fails when two different role rules can match one request.
+// The template collapses path parameters into globs (/api/x/{id} -> /api/x/*)
+// and plugins/jwt-headers unions every rule whose glob matches, so any_of grants
+// the MORE permissive of the two. Ported from scripts/check-endpoint-authorization.sh
+// so it runs on the merged set inside the generator, where application specs
+// are visible and no Python is needed.
+func checkRoleOverlap(spec Spec) []error {
+	rules := roleRulesByGlob(spec)
+	globs := make([]string, 0, len(rules))
+	for g := range rules {
+		globs = append(globs, g)
+	}
+	sort.Strings(globs)
+	var errs []error
+	for _, g := range globs {
+		if len(rules[g]) > 1 {
+			errs = append(errs, fmt.Errorf("%s: conflicting rules on one glob: %v; the plugin grants "+
+				"the more permissive of them", g, sortedVariants(rules[g])))
+		}
+	}
+	return append(errs, checkRoleSubsumption(globs, rules)...)
+}
+
+// roleRulesByGlob groups the distinct rules by the exposed glob they guard,
+// prefix included, because that is the string the plugin matches.
+func roleRulesByGlob(spec Spec) map[string]map[roleVariant]bool {
+	rules := map[string]map[roleVariant]bool{}
+	for _, e := range spec.Endpoints {
+		if e.Roles == nil {
+			continue
+		}
+		roles := append([]string(nil), e.Roles.AnyOf...)
+		sort.Strings(roles)
+		glob := pathParam.ReplaceAllString(exposedPath(spec, e), "*")
+		if rules[glob] == nil {
+			rules[glob] = map[roleVariant]bool{}
+		}
+		rules[glob][roleVariant{Claim: e.Roles.Claim, AnyOf: strings.Join(roles, ",")}] = true
+	}
+	return rules
+}
+
+// checkRoleSubsumption catches a literal route and a globbed one that match the
+// same request while declaring different rules: the same silent widening as a
+// conflict on one glob, one step less visible.
+func checkRoleSubsumption(globs []string, rules map[string]map[roleVariant]bool) []error {
+	var errs []error
+	for _, a := range globs {
+		for _, b := range globs {
+			if a == b || !strings.Contains(b, "*") {
+				continue
+			}
+			if globMatches(b, a) && !reflect.DeepEqual(rules[a], rules[b]) {
+				errs = append(errs, fmt.Errorf("%s: also matched by %s, which declares a different rule; "+
+					"the union grants the more permissive of the two", a, b))
+			}
+		}
+	}
+	return errs
+}
+
+// globMatches reports whether pattern matches concrete segment by segment, "*"
+// standing for exactly one segment.
+func globMatches(pattern, concrete string) bool {
+	p := strings.Split(strings.Trim(pattern, "/"), "/")
+	c := strings.Split(strings.Trim(concrete, "/"), "/")
+	if len(p) != len(c) {
+		return false
+	}
+	for i := range p {
+		if p[i] != "*" && p[i] != c[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func sortedVariants(vs map[roleVariant]bool) []string {
+	out := make([]string, 0, len(vs))
+	for v := range vs {
+		out = append(out, fmt.Sprintf("(%s %s)", v.Claim, v.AnyOf))
+	}
+	sort.Strings(out)
+	return out
 }

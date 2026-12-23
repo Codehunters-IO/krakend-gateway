@@ -23,6 +23,8 @@ type Product struct {
 	Prefix      string `yaml:"prefix"`
 	Backend     string `yaml:"backend"`
 	NoEdgeCache bool   `yaml:"no_edge_cache"`
+	// Origin names the spec file that declared the product; set by the merge.
+	Origin string `yaml:"-"`
 }
 
 // Defaults are applied to endpoints that omit the corresponding field.
@@ -68,6 +70,9 @@ type Endpoint struct {
 	RateLimit           *RateLimit `yaml:"rate_limit" json:"rate_limit"`
 	Roles               *RoleRule  `yaml:"roles" json:"roles"`
 	RolesWaiver         string     `yaml:"roles_waiver" json:"-"`
+	// Origin locates the endpoint in its spec file ("app.yaml endpoint[2]") so a
+	// violation in a merged set names the file to fix; set by the merge.
+	Origin string `yaml:"-" json:"-"`
 }
 
 // Spec is the full endpoints.yaml document. Extensions collects every top-level
