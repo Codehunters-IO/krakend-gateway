@@ -346,7 +346,7 @@ func gated(method, path string, roles ...string) Endpoint {
 	}
 }
 
-// Mirrors scripts/check-endpoint-authorization.sh: the plugin unions every rule
+// The jwt-headers plugin unions every rule
 // whose glob matches a request, so differing rules on overlapping routes widen
 // each other; identical rules do not.
 func TestValidate_RoleOverlap(t *testing.T) {

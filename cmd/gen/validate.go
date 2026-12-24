@@ -163,9 +163,9 @@ var pathParam = regexp.MustCompile(`\{[^}]+\}`)
 // checkRoleOverlap fails when two different role rules can match one request.
 // The template collapses path parameters into globs (/api/x/{id} -> /api/x/*)
 // and plugins/jwt-headers unions every rule whose glob matches, so any_of grants
-// the MORE permissive of the two. Ported from scripts/check-endpoint-authorization.sh
-// so it runs on the merged set inside the generator, where application specs
-// are visible and no Python is needed.
+// the MORE permissive of the two. It runs on the merged set inside the
+// generator, where application specs are visible, and is what `make authz-check`
+// invokes.
 func checkRoleOverlap(spec Spec) []error {
 	rules := roleRulesByGlob(spec)
 	globs := make([]string, 0, len(rules))
