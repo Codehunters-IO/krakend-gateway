@@ -49,7 +49,12 @@ STUB="krakend-fc-stub-$RUN_ID"
 VALKEY="krakend-fc-valkey-$RUN_ID"
 EDGE="krakend-fc-edge-$RUN_ID"
 MISSING_IMAGE="krakend-fc-missing:$RUN_ID"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/krakend-fc.XXXXXX")"
+# Inside the repo, not $TMPDIR: the spec dir and broken.so are bind-mounted, and
+# colima and Docker Desktop share only the home directory with their VM by
+# default. A source path the VM cannot see is created there as an empty
+# directory, so the mount of broken.so fails ("not a directory") and the spec
+# dir mounts empty. Ignored by .gitignore (.krakend-fc.*/).
+WORK="$(mktemp -d "$ROOT_DIR/.krakend-fc.XXXXXX")"
 
 # Only what this run created, by the names it gave them.
 cleanup() {
@@ -241,8 +246,13 @@ negative() {
   reset_hits
 }
 
+# Built for the platform of $IMAGE, not the host's: an amd64 image on an arm64
+# host (the plugins must match the krakend binary) has no native variant to
+# derive from, and the build fails to resolve its base.
 build_missing_image() {
-  docker build -q -t "$MISSING_IMAGE" - >/dev/null <<EOF
+  local platform
+  platform="$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$IMAGE")"
+  docker build -q --platform "$platform" -t "$MISSING_IMAGE" - >/dev/null <<EOF
 FROM $IMAGE
 USER root
 RUN rm /opt/krakend/plugins/jwt-headers.so
