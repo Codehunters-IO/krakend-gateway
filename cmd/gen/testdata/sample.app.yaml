@@ -1,0 +1,55 @@
+# CI's stand-in for an application spec. At runtime an application's catalogue
+# is mounted next to the platform's endpoints.yaml and merged by `gen -spec`;
+# CI cannot see the application repositories, so this file exercises the same
+# shape: a prefixed product, an explicit backend path, no_edge_cache and an x-
+# anchor.
+
+x-header-sets:
+  # Selector and bearer only: no identity headers, no Cookie.
+  app: &app
+    - Accept
+    - Authorization
+    - X-Tenant-Id
+    - Traceparent
+    - Tracestate
+
+products:
+  app:
+    prefix: /api
+    backend: app_svc
+    no_edge_cache: true
+
+backends:
+  app_svc:
+    host_default: http://host.docker.internal:9999
+    host_env: APP_SVC_HOST
+
+defaults:
+  output_encoding: no-op
+  encoding: no-op
+  timeout: null
+
+endpoints:
+  # Exposed as /api/app/whoami. The backend path is explicit because Normalize
+  # derives it from the unprefixed path, which would send /app/whoami upstream.
+  - path: /app/whoami
+    url_pattern: /whoami
+    method: GET
+    backend: app_svc
+    product: app
+    auth: protected
+    roles:
+      claim: resource_access.app-api.roles
+      any_of: [user]
+    input_headers: *app
+
+  - path: /app/profiles
+    url_pattern: /profiles
+    method: GET
+    backend: app_svc
+    product: app
+    auth: protected
+    roles:
+      claim: resource_access.app-api.roles
+      any_of: [user]
+    input_headers: *app

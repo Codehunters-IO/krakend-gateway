@@ -40,3 +40,6 @@ plugins/build/
 
 # Transient render written by scripts/check-plugin-chain-order.sh
 .krakend-chain-order.*
+
+# Scratch dirs of scripts/check-plugins-fail-closed.sh (bind-mounted, so inside the repo)
+.krakend-fc.*/

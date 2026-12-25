@@ -442,7 +442,7 @@ type roleDecision struct {
 
 // evaluateRoles returns allowed=true when no rule matches the path -- the
 // permissive default is deliberate, and completeness is enforced by
-// scripts/check-endpoint-authorization.sh at build time rather than by a
+// cmd/gen (checkRoleOverlap, make authz-check) at build time rather than by a
 // runtime deny that would turn an incomplete rule list into an outage.
 func evaluateRoles(cfg *pluginConfig, claims jwt.MapClaims, path string) roleDecision {
 	d := roleDecision{allowed: true}

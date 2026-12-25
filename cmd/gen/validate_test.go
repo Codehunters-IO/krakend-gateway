@@ -278,3 +278,91 @@ func TestValidate_AThreeSegmentResourceAccessClaimIsAccepted(t *testing.T) {
 		t.Fatalf("want no errors for a normal client claim, got %v", errs)
 	}
 }
+
+// appSpec has the platform product and one application product side by side.
+func appSpec() Spec {
+	s := base()
+	s.Products = map[string]Product{
+		"platform": {Prefix: "", Backend: "forgeos"},
+		"acme":     {Prefix: "/acme", Backend: "forgeos"},
+	}
+	s.Endpoints[0].Product = "platform"
+	s.Endpoints = append(s.Endpoints, Endpoint{
+		Path: "/api/orders", Method: "GET", Product: "acme", Auth: "protected",
+		OutputEncoding: "no-op", InputHeaders: []string{"Accept", "Authorization"},
+		Roles: &RoleRule{Claim: "resource_access.acme-api.roles", AnyOf: []string{"user"}},
+	})
+	return s
+}
+
+func TestValidate_AppSpecOK(t *testing.T) {
+	if errs := Validate(appSpec()); len(errs) != 0 {
+		t.Fatalf("want no errors, got %v", errs)
+	}
+}
+
+func TestValidate_WildcardInputHeader(t *testing.T) {
+	platform := appSpec()
+	platform.Endpoints[0].InputHeaders = []string{"*"}
+	assertErrContains(t, Validate(platform), `input_headers must not contain "*"`)
+
+	app := appSpec()
+	app.Endpoints[1].InputHeaders = []string{"Accept", "*"}
+	assertErrContains(t, Validate(app), `input_headers must not contain "*"`)
+}
+
+func TestValidate_CookieOnAppProtectedEndpoint(t *testing.T) {
+	app := appSpec()
+	app.Endpoints[1].InputHeaders = []string{"Accept", "cookie"}
+	assertErrContains(t, Validate(app), "Cookie")
+
+	platform := appSpec()
+	platform.Endpoints[0].Auth = "protected"
+	platform.Endpoints[0].InputHeaders = []string{"Accept", "Cookie"}
+	if errs := Validate(platform); len(errs) != 0 {
+		t.Fatalf("Cookie stays allowed on platform routes, got %v", errs)
+	}
+}
+
+func TestValidate_NoEdgeCacheRequiresNoop(t *testing.T) {
+	s := appSpec()
+	s.Products["acme"] = Product{Prefix: "/acme", Backend: "forgeos", NoEdgeCache: true}
+	s.Endpoints[1].OutputEncoding = "json"
+	assertErrContains(t, Validate(s), "no_edge_cache")
+
+	viaDefaults := appSpec()
+	viaDefaults.Products["acme"] = Product{Prefix: "/acme", Backend: "forgeos", NoEdgeCache: true}
+	viaDefaults.Endpoints[1].OutputEncoding = ""
+	viaDefaults.Defaults.OutputEncoding = "no-op"
+	if errs := Validate(viaDefaults); len(errs) != 0 {
+		t.Fatalf("no-op from defaults must satisfy no_edge_cache, got %v", errs)
+	}
+}
+
+func gated(method, path string, roles ...string) Endpoint {
+	return Endpoint{
+		Path: path, Method: method, Backend: "forgeos", Auth: "protected", InputHeaders: []string{"Accept"},
+		Roles: &RoleRule{Claim: "resource_access.acme-api.roles", AnyOf: roles},
+	}
+}
+
+// The jwt-headers plugin unions every rule
+// whose glob matches a request, so differing rules on overlapping routes widen
+// each other; identical rules do not.
+func TestValidate_RoleOverlap(t *testing.T) {
+	sameGlob := base()
+	sameGlob.Endpoints = []Endpoint{gated("GET", "/api/x/{id}", "user"), gated("PUT", "/api/x/{key}", "admin")}
+	assertErrContains(t, Validate(sameGlob), "conflicting rules on one glob")
+
+	subsumed := base()
+	subsumed.Endpoints = []Endpoint{gated("GET", "/api/x/me", "admin"), gated("GET", "/api/x/{id}", "user")}
+	assertErrContains(t, Validate(subsumed), "also matched by /api/x/*")
+
+	identical := base()
+	identical.Endpoints = []Endpoint{
+		gated("GET", "/api/x/{id}", "user"), gated("POST", "/api/x/{id}", "user"), gated("GET", "/api/x/me", "user"),
+	}
+	if errs := Validate(identical); len(errs) != 0 {
+		t.Fatalf("identical rules on overlapping routes are harmless, got %v", errs)
+	}
+}

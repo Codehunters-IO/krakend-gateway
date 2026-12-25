@@ -24,15 +24,7 @@ func exposedPath(spec Spec, e Endpoint) string {
 func Normalize(spec Spec) []Endpoint {
 	out := make([]Endpoint, len(spec.Endpoints))
 	for i, e := range spec.Endpoints {
-		if e.OutputEncoding == "" {
-			e.OutputEncoding = spec.Defaults.OutputEncoding
-		}
-		if e.Encoding == "" {
-			e.Encoding = spec.Defaults.Encoding
-		}
-		if e.Timeout == "" {
-			e.Timeout = spec.Defaults.Timeout
-		}
+		e = withDefaults(e, spec.Defaults)
 		// url_pattern must be derived from the UNPREFIXED path: the prefix is the
 		// edge's namespace, and the backend is never told about it. Deriving it
 		// after prefixing would send /vitxo/api/orders upstream.
@@ -50,4 +42,19 @@ func Normalize(spec Spec) []Endpoint {
 		out[i] = e
 	}
 	return out
+}
+
+// withDefaults fills the fields an endpoint omits from d. The merge applies it
+// per file, so each spec's defaults reach only that spec's endpoints.
+func withDefaults(e Endpoint, d Defaults) Endpoint {
+	if e.OutputEncoding == "" {
+		e.OutputEncoding = d.OutputEncoding
+	}
+	if e.Encoding == "" {
+		e.Encoding = d.Encoding
+	}
+	if e.Timeout == "" {
+		e.Timeout = d.Timeout
+	}
+	return e
 }

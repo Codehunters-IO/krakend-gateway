@@ -26,7 +26,7 @@ ENDPOINTS_JSON = $(SETTINGS_DIR)/endpoints.json
 # Note: make dev does not regenerate endpoints.json; it uses what's on disk.
 PRODUCTS ?=
 
-.PHONY: help check run build generate gen gen-check clean plugin-build plugin-check plugins-test plugin-test-counts plugins-abi krakend-major jwt-issuer settings-check template-env-check authz-check ports-check smoke-headers plugins-loaded up down logs dev builder tls-dev-cert tls-clean
+.PHONY: help check run build generate gen gen-check clean plugin-build plugin-check plugins-test plugin-test-counts plugins-abi krakend-major jwt-issuer settings-check template-env-check authz-check gen-sample ports-check smoke-headers plugins-loaded plugins-fail-closed up down logs dev builder tls-dev-cert tls-clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -49,7 +49,7 @@ check: gen-check ## Validate KrakenD configuration (regen + drift + config guard
 	@./scripts/check-krakend-major.sh
 	@./scripts/check-jwt-single-issuer.sh
 	@./scripts/check-settings-orphan-keys.sh
-	@./scripts/check-endpoint-authorization.sh
+	@$(MAKE) --no-print-directory authz-check
 	@./scripts/check-template-env.sh
 	@./scripts/check-published-ports.sh
 	@FC_ENABLE=1 \
@@ -127,7 +127,10 @@ template-env-check: ## Fail if the template reads an env var compose never passe
 	./scripts/check-template-env.sh
 
 authz-check: ## Fail if two role rules overlap, where the plugin would union them
-	./scripts/check-endpoint-authorization.sh
+	@cd $(GEN_DIR) && go run . -check -spec "$(CURDIR)/$(ENDPOINTS_SPEC)"
+
+gen-sample: ## Prove the runtime merge with the sample application spec (D-06)
+	@cd $(GEN_DIR) && go run . -check -spec "$(CURDIR)/$(ENDPOINTS_SPEC)" -spec testdata/sample.app.yaml
 
 ports-check: ## Fail if compose publishes a port nothing in the container serves
 	./scripts/check-published-ports.sh
@@ -151,6 +154,9 @@ up: ## Start with docker-compose, then gate on the plugins having loaded
 
 plugins-loaded: ## Fail if the running gateway did not register every plugin
 	./scripts/check-plugins-loaded.sh
+
+plugins-fail-closed: ## D-10: an edge whose auth plugin cannot load serves nothing
+	./scripts/check-plugins-fail-closed.sh codehunters-gw-krakend
 
 down: ## Stop docker-compose services
 	docker compose down

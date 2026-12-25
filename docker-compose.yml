@@ -47,6 +47,18 @@ services:
       - SESSION_COOKIE_NAME=${SESSION_COOKIE_NAME:-sid}
       - AUTH_BFF_REFRESH_URL=${AUTH_BFF_REFRESH_URL:-http://host.docker.internal:8086/internal/sessions/{sid}/refresh}
       - INTERNAL_SHARED_SECRET=${INTERNAL_SHARED_SECRET:?internal shared secret is required}
+      # The edge reads {prefix}session:{sid}; auth-bff writes under its own
+      # SESSION_KEY_PREFIX. The two must be equal byte for byte, or every cookie
+      # request is a session miss. Empty keeps session.json's "v1:"; the
+      # codehunters deployment uses codehunters:v1:.
+      - SESSION_KEY_PREFIX=${SESSION_KEY_PREFIX:-}
+      # Read by the image's entrypoint (docker/entrypoint.sh), not the template:
+      # the product filter and the mounted application spec directory merged at
+      # startup (docs/loading-application-routes.md). This compose runs the
+      # stock image, which has no such entrypoint, so locally they are inert;
+      # they are listed so every deployment passes the same variables.
+      - PRODUCTS=${PRODUCTS:-}
+      - SPEC_DIR=${SPEC_DIR:-}
       # Keycloak forgeos realm. issuer must equal the token `iss`; JWKS resolved from inside the container.
       - KEYCLOAK_ISSUER=${KEYCLOAK_ISSUER:-http://localhost:8083/realms/forgeos}
       - KEYCLOAK_JWKS_URL=${KEYCLOAK_JWKS_URL:-http://host.docker.internal:8083/realms/forgeos/protocol/openid-connect/certs}
