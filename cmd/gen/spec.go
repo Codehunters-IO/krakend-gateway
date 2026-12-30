@@ -53,17 +53,23 @@ type RoleRule struct {
 // Endpoint is one route. Fields with json:"-" are consumed during normalize
 // and not emitted; the rest are emitted into endpoints.json in this order.
 type Endpoint struct {
-	Path                string     `yaml:"path" json:"path"`
-	Method              string     `yaml:"method" json:"method"`
-	Backend             string     `yaml:"backend" json:"-"`
-	Product             string     `yaml:"product" json:"-"`
-	Auth                string     `yaml:"auth" json:"auth"`
-	URLPattern          string     `yaml:"url_pattern" json:"url_pattern"`
-	OutputEncoding      string     `yaml:"output_encoding" json:"output_encoding"`
-	Encoding            string     `yaml:"encoding" json:"encoding"`
-	HostEnv             string     `yaml:"-" json:"host_env"`
-	HostDefault         string     `yaml:"-" json:"host_default"`
-	DisableHostSanitize bool       `yaml:"disable_host_sanitize" json:"disable_host_sanitize"`
+	Path                string `yaml:"path" json:"path"`
+	Method              string `yaml:"method" json:"method"`
+	Backend             string `yaml:"backend" json:"-"`
+	Product             string `yaml:"product" json:"-"`
+	Auth                string `yaml:"auth" json:"auth"`
+	URLPattern          string `yaml:"url_pattern" json:"url_pattern"`
+	OutputEncoding      string `yaml:"output_encoding" json:"output_encoding"`
+	Encoding            string `yaml:"encoding" json:"encoding"`
+	HostEnv             string `yaml:"-" json:"host_env"`
+	HostDefault         string `yaml:"-" json:"host_default"`
+	DisableHostSanitize bool   `yaml:"disable_host_sanitize" json:"disable_host_sanitize"`
+	// RedirectPassthrough attaches the krakend-redirect-passthrough http-client
+	// plugin to the backend. lura's default client follows up to 10 redirects,
+	// and KrakenD CE ignores the Enterprise-only "do not follow" client option,
+	// so an OIDC hop that answers 302 + Location + Set-Cookie would otherwise be
+	// followed inside the edge and never reach the browser.
+	RedirectPassthrough bool       `yaml:"redirect_passthrough" json:"redirect_passthrough"`
 	InputHeaders        []string   `yaml:"input_headers" json:"input_headers"`
 	InputQueryStrings   []string   `yaml:"input_query_strings" json:"input_query_strings"`
 	Timeout             string     `yaml:"timeout" json:"timeout"`
