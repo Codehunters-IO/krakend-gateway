@@ -24,3 +24,10 @@ endpoints:
     timeout: 3600s
     disable_host_sanitize: true
     input_headers: [Accept, Authorization, Traceparent]
+  - path: /auth/callback
+    method: GET
+    backend: forgeos
+    auth: public
+    redirect_passthrough: true
+    input_headers: [Cookie, Traceparent]
+    input_query_strings: [code, state]

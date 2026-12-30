@@ -339,6 +339,31 @@ func TestValidate_NoEdgeCacheRequiresNoop(t *testing.T) {
 	}
 }
 
+// lura turns a backend 3xx into an error on a decoded endpoint, so the
+// pass-through client only makes sense where the body is proxied untouched.
+func TestValidate_RedirectPassthroughRequiresNoop(t *testing.T) {
+	s := base()
+	s.Endpoints[0].RedirectPassthrough = true
+	s.Endpoints[0].OutputEncoding = "json"
+	assertErrContains(t, Validate(s), "redirect_passthrough needs output_encoding no-op")
+}
+
+func TestValidate_RedirectPassthroughOnNoopIsValid(t *testing.T) {
+	s := base()
+	s.Endpoints[0].RedirectPassthrough = true
+	s.Endpoints[0].OutputEncoding = "no-op"
+	if errs := Validate(s); len(errs) != 0 {
+		t.Fatalf("want no errors, got %v", errs)
+	}
+
+	viaDefaults := base()
+	viaDefaults.Endpoints[0].RedirectPassthrough = true
+	viaDefaults.Defaults.OutputEncoding = "no-op"
+	if errs := Validate(viaDefaults); len(errs) != 0 {
+		t.Fatalf("no-op from defaults must satisfy redirect_passthrough, got %v", errs)
+	}
+}
+
 func gated(method, path string, roles ...string) Endpoint {
 	return Endpoint{
 		Path: path, Method: method, Backend: "forgeos", Auth: "protected", InputHeaders: []string{"Accept"},

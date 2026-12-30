@@ -10,6 +10,7 @@
       "host_env": "FORGEOS_HOST",
       "host_default": "http://host.docker.internal:8080",
       "disable_host_sanitize": false,
+      "redirect_passthrough": false,
       "input_headers": [
         "Accept",
         "Traceparent"
@@ -29,6 +30,7 @@
       "host_env": "FORGEOS_HOST",
       "host_default": "http://host.docker.internal:8080",
       "disable_host_sanitize": false,
+      "redirect_passthrough": false,
       "input_headers": [
         "Accept",
         "Authorization",
@@ -49,6 +51,7 @@
       "host_env": "FORGEOS_HOST",
       "host_default": "http://host.docker.internal:8080",
       "disable_host_sanitize": true,
+      "redirect_passthrough": false,
       "input_headers": [
         "Accept",
         "Authorization",
@@ -56,6 +59,29 @@
       ],
       "input_query_strings": [],
       "timeout": "3600s",
+      "rate_limit": null,
+      "roles": null
+    },
+    {
+      "path": "/auth/callback",
+      "method": "GET",
+      "auth": "public",
+      "url_pattern": "/auth/callback",
+      "output_encoding": "no-op",
+      "encoding": "no-op",
+      "host_env": "FORGEOS_HOST",
+      "host_default": "http://host.docker.internal:8080",
+      "disable_host_sanitize": false,
+      "redirect_passthrough": true,
+      "input_headers": [
+        "Cookie",
+        "Traceparent"
+      ],
+      "input_query_strings": [
+        "code",
+        "state"
+      ],
+      "timeout": "",
       "rate_limit": null,
       "roles": null
     }
