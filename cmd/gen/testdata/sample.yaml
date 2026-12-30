@@ -1,3 +1,7 @@
+products:
+  platform:
+    prefix: ""
+    backend: forgeos
 backends:
   forgeos:
     host_default: http://host.docker.internal:8080
@@ -10,23 +14,33 @@ endpoints:
   - path: /api/ping
     method: GET
     backend: forgeos
+    product: platform
     auth: public
     input_headers: [Accept, Traceparent]
   - path: /api/projects
     method: GET
     backend: forgeos
+    product: platform
     auth: protected
+    roles:
+      claim: resource_access.forgeos-api.roles
+      any_of: [user]
     input_headers: [Accept, Authorization, Traceparent]
   - path: /api/stream
     method: GET
     backend: forgeos
+    product: platform
     auth: protected
     timeout: 3600s
     disable_host_sanitize: true
+    roles:
+      claim: resource_access.forgeos-api.roles
+      any_of: [user]
     input_headers: [Accept, Authorization, Traceparent]
   - path: /auth/callback
     method: GET
     backend: forgeos
+    product: platform
     auth: public
     redirect_passthrough: true
     input_headers: [Cookie, Traceparent]
