@@ -26,7 +26,7 @@ ENDPOINTS_JSON = $(SETTINGS_DIR)/endpoints.json
 # Note: make dev does not regenerate endpoints.json; it uses what's on disk.
 PRODUCTS ?=
 
-.PHONY: help check run build generate gen gen-check clean plugin-build plugin-check plugins-test plugin-test-counts plugins-abi krakend-major jwt-issuer settings-check template-env-check authz-check gen-sample ports-check smoke-headers auth-redirect-check plugins-loaded plugins-fail-closed up down logs dev builder tls-dev-cert tls-clean
+.PHONY: help check run build generate gen gen-check clean plugin-build plugin-check plugins-test plugin-test-counts plugins-abi krakend-major jwt-issuer settings-check template-env-check authz-check gen-sample ports-check smoke-headers auth-redirect-check smoke-auth-redirects plugins-loaded plugins-fail-closed up down logs dev builder tls-dev-cert tls-clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -161,6 +161,9 @@ plugins-loaded: ## Fail if the running gateway did not register every plugin
 
 plugins-fail-closed: ## D-10: an edge whose auth plugin cannot load serves nothing
 	./scripts/check-plugins-fail-closed.sh codehunters-gw-krakend
+
+smoke-auth-redirects: ## CR-01: the built image returns auth-bff's 302 + Set-Cookie on the OIDC hops
+	./scripts/smoke-auth-redirects.sh codehunters-gw-krakend
 
 down: ## Stop docker-compose services
 	docker compose down
