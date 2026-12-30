@@ -63,10 +63,10 @@ func TestValidate_BadAuth(t *testing.T) {
 func withProducts() Spec {
 	s := base()
 	s.Products = map[string]Product{
-		"forgeos": {Prefix: "", Backend: "forgeos"},
-		"vitxo":   {Prefix: "/vitxo", Backend: "forgeos"},
+		"platform": {Prefix: "", Backend: "forgeos"},
+		"vitxo":    {Prefix: "/vitxo", Backend: "forgeos"},
 	}
-	s.Endpoints[0].Product = "forgeos"
+	s.Endpoints[0].Product = "platform"
 	s.Endpoints[0].Backend = ""
 	return s
 }
@@ -103,12 +103,25 @@ func TestValidate_PrefixMissingLeadingSlash(t *testing.T) {
 	assertErrContains(t, Validate(s), "invalid prefix")
 }
 
-func TestValidate_EmptyPrefixIsValid(t *testing.T) {
+func TestValidate_EmptyPrefixIsValidForThePlatform(t *testing.T) {
+	if errs := Validate(withProducts()); len(errs) != 0 {
+		t.Fatalf("the platform's empty prefix must be valid, got %v", errs)
+	}
+}
+
+// WR-02 / T-27-04: an application without a prefix shares the platform's
+// namespace, and two applications on one prefix share each other's.
+func TestValidate_NonPlatformProductNeedsPrefix(t *testing.T) {
 	s := withProducts()
 	s.Products["vitxo"] = Product{Prefix: "", Backend: "forgeos"}
-	if errs := Validate(s); len(errs) != 0 {
-		t.Fatalf("empty prefix must be valid, got %v", errs)
-	}
+	assertErrContains(t, Validate(s), `product[vitxo]: a non-platform product needs a non-empty prefix`)
+}
+
+func TestValidate_DuplicatePrefixAcrossProducts(t *testing.T) {
+	s := withProducts()
+	s.Products["vitxo"] = Product{Prefix: "/api", Backend: "forgeos", Origin: "b.yaml"}
+	s.Products["acme"] = Product{Prefix: "/api", Backend: "forgeos", Origin: "a.yaml"}
+	assertErrContains(t, Validate(s), `b.yaml product[vitxo]: prefix "/api" is already used by product "acme" (a.yaml)`)
 }
 
 func TestValidate_ProductSuppliesBackend(t *testing.T) {
@@ -121,7 +134,7 @@ func TestValidate_ProductSuppliesBackend(t *testing.T) {
 
 func TestValidate_ProductBackendMustExist(t *testing.T) {
 	s := withProducts()
-	s.Products["forgeos"] = Product{Prefix: "", Backend: "ghost"}
+	s.Products["platform"] = Product{Prefix: "", Backend: "ghost"}
 	s.Endpoints[0].Backend = ""
 	assertErrContains(t, Validate(s), `backend "ghost" not declared`)
 }
@@ -139,7 +152,7 @@ func TestValidate_NoProductsBlockStillValid(t *testing.T) {
 // prefix-aware logic is TestValidate_SamePathDifferentPrefixIsNotCollision.
 func TestValidate_CrossProductPathCollision(t *testing.T) {
 	s := withProducts()
-	s.Products["vitxo"] = Product{Prefix: "", Backend: "forgeos"} // same namespace as forgeos
+	s.Endpoints[0].Path = "/vitxo/api/ping" // the platform reaches into vitxo's namespace
 	s.Endpoints = append(s.Endpoints, Endpoint{
 		Path: "/api/ping", Method: "GET", Product: "vitxo", Auth: "public",
 		InputHeaders: []string{"Accept"},
@@ -181,7 +194,7 @@ func TestValidateAndNormalize_AgreeOnExposedPath(t *testing.T) {
 	}
 
 	colliding := withProducts()
-	colliding.Products["vitxo"] = Product{Prefix: "", Backend: "forgeos"} // same namespace as forgeos
+	colliding.Endpoints[0].Path = "/vitxo/api/ping" // the platform reaches into vitxo's namespace
 	colliding.Endpoints = append(colliding.Endpoints, Endpoint{
 		Path: "/api/ping", Method: "GET", Product: "vitxo", Auth: "public",
 		InputHeaders: []string{"Accept"},
