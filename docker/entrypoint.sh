@@ -2,7 +2,8 @@
 # The edge image's entrypoint. Three things happen before KrakenD serves a single
 # request, and any one of them failing stops the container with exit 1:
 #
-#   1. Every expected plugin is loaded with `krakend test-plugin -s`, the same
+#   1. Every expected plugin is loaded with `krakend test-plugin` (-s for the
+#      server plugins, -c for the redirect-passthrough client plugin), the same
 #      loader `krakend run` uses. KrakenD itself fails OPEN here: with a .so
 #      missing or built by another Go toolchain it logs "No plugins registered"
 #      at DEBUG level and serves every route with no JWT check and no session
@@ -29,10 +30,30 @@ fail() {
   exit 1
 }
 
+# Each plugin is loaded with the flag of its own kind: -s for the http-server
+# plugins, -c for redirect-passthrough, the one http-client plugin. Loading a
+# client plugin with -s fails even when it is fine; not loading it at all would
+# let KrakenD fall back to its default client, which follows auth-bff's
+# redirects inside the container again (login 500, session cookie dropped).
+plugin_kind() {
+  case "$1" in
+    redirect-passthrough) echo client ;;
+    *) echo server ;;
+  esac
+}
+
+test_plugin() {
+  if [ "$(plugin_kind "$1")" = client ]; then
+    krakend test-plugin -c "$2"
+  else
+    krakend test-plugin -s "$2"
+  fi
+}
+
 check_plugins() {
-  for p in ${EDGE_PLUGINS:-jwt-headers session-resolver trace-context accept-language gateway-timeout}; do
+  for p in ${EDGE_PLUGINS:-jwt-headers session-resolver trace-context accept-language gateway-timeout redirect-passthrough}; do
     so="$PLUGIN_DIR/$p.so"
-    if ! out="$(krakend test-plugin -s "$so" 2>&1)"; then
+    if ! out="$(test_plugin "$p" "$so" 2>&1)"; then
       printf '%s\n' "$out" >&2
       fail "plugin $p not loadable ($so); refusing to serve without it"
     fi

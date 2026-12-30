@@ -9,9 +9,11 @@
 # with the sample application spec mounted the way a deployment mounts its own.
 #
 # What it measures, per negative scenario (jwt-headers.so deleted from the
-# image, and jwt-headers.so replaced by garbage):
+# image, jwt-headers.so replaced by garbage, and redirect-passthrough.so -- the
+# http-client plugin that returns auth-bff's 3xx to the browser -- deleted from
+# the image):
 #   (a) the container exits non-zero within 30 s;
-#   (b) its log names the cause: "edge: plugin jwt-headers not loadable";
+#   (b) its log names the cause: "edge: plugin <plugin> not loadable";
 #   (c) scripts/check-plugins-loaded.sh fails on it;
 #   (d) a request to a protected route never reaches the backend. The backend is
 #       a stub that answers 200 to everything and records every request; its hit
@@ -27,8 +29,11 @@
 #     request still records 0 hits.
 #
 # What it does NOT measure: a plugin that loads but refuses its own config
-# (check-plugins-loaded.sh covers that at boot), or any plugin other than
+# (check-plugins-loaded.sh covers that at boot), or any server plugin other than
 # jwt-headers going missing -- the entrypoint loops over all five the same way.
+# redirect-passthrough is tested on its own because it is loaded with a
+# different flag (test-plugin -c); without it KrakenD falls back to its default
+# client and follows auth-bff's redirects again (T-27-72).
 #
 # Usage: check-plugins-fail-closed.sh [image]     default: codehunters-gw-krakend
 #        PORT=18543 check-plugins-fail-closed.sh
@@ -49,6 +54,7 @@ STUB="krakend-fc-stub-$RUN_ID"
 VALKEY="krakend-fc-valkey-$RUN_ID"
 EDGE="krakend-fc-edge-$RUN_ID"
 MISSING_IMAGE="krakend-fc-missing:$RUN_ID"
+MISSING_REDIRECT_IMAGE="krakend-fc-missing-redirect:$RUN_ID"
 # Inside the repo, not $TMPDIR: the spec dir and broken.so are bind-mounted, and
 # colima and Docker Desktop share only the home directory with their VM by
 # default. A source path the VM cannot see is created there as an empty
@@ -60,7 +66,7 @@ WORK="$(mktemp -d "$ROOT_DIR/.krakend-fc.XXXXXX")"
 cleanup() {
   docker rm -f "$EDGE" "$STUB" "$VALKEY" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
-  docker rmi -f "$MISSING_IMAGE" >/dev/null 2>&1 || true
+  docker rmi -f "$MISSING_IMAGE" "$MISSING_REDIRECT_IMAGE" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -208,11 +214,11 @@ positive_control() {
   reset_hits
 }
 
-# negative NAME IMAGE [docker run args...]
+# negative PLUGIN NAME IMAGE [docker run args...]
 negative() {
-  local name="$1" image="$2" code
-  shift 2
-  echo "  --- negative: jwt-headers.so $name ---"
+  local plugin="$1" name="$2" image="$3" code
+  shift 3
+  echo "  --- negative: $plugin.so $name ---"
   start_edge "$image" "$@"
   code="$(request_protected)"
   if wait_exited; then
@@ -226,14 +232,14 @@ negative() {
   else
     failed "the container is still running after 30 s: the edge is serving"
   fi
-  if grep -q "edge: plugin jwt-headers not loadable" <<<"$(docker logs "$EDGE" 2>&1)"; then
+  if grep -q "edge: plugin $plugin not loadable" <<<"$(docker logs "$EDGE" 2>&1)"; then
     ok "the log names the cause"
   else
-    failed "the log does not say 'edge: plugin jwt-headers not loadable'"
+    failed "the log does not say 'edge: plugin $plugin not loadable'"
     docker logs "$EDGE" 2>&1 | tail -10 >&2
   fi
   if "$ROOT_DIR/scripts/check-plugins-loaded.sh" "$EDGE" >/dev/null 2>&1; then
-    failed "check-plugins-loaded.sh passes on an edge without jwt-headers"
+    failed "check-plugins-loaded.sh passes on an edge without $plugin"
   else
     ok "check-plugins-loaded.sh fails"
   fi
@@ -249,13 +255,14 @@ negative() {
 # Built for the platform of $IMAGE, not the host's: an amd64 image on an arm64
 # host (the plugins must match the krakend binary) has no native variant to
 # derive from, and the build fails to resolve its base.
+# build_missing_image PLUGIN TAG
 build_missing_image() {
-  local platform
+  local plugin="$1" tag="$2" platform
   platform="$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$IMAGE")"
-  docker build -q --platform "$platform" -t "$MISSING_IMAGE" - >/dev/null <<EOF
+  docker build -q --platform "$platform" -t "$tag" - >/dev/null <<EOF
 FROM $IMAGE
 USER root
-RUN rm /opt/krakend/plugins/jwt-headers.so
+RUN rm /opt/krakend/plugins/$plugin.so
 EOF
 }
 
@@ -265,12 +272,14 @@ start_backends
 prove_counter
 reachability_control
 positive_control
-build_missing_image
-negative "missing" "$MISSING_IMAGE"
-negative "broken" "$IMAGE" -v "$WORK/broken.so:/opt/krakend/plugins/jwt-headers.so:ro"
+build_missing_image jwt-headers "$MISSING_IMAGE"
+negative jwt-headers "missing" "$MISSING_IMAGE"
+negative jwt-headers "broken" "$IMAGE" -v "$WORK/broken.so:/opt/krakend/plugins/jwt-headers.so:ro"
+build_missing_image redirect-passthrough "$MISSING_REDIRECT_IMAGE"
+negative redirect-passthrough "missing" "$MISSING_REDIRECT_IMAGE"
 
 if (( fail )); then
   echo "check-plugins-fail-closed: FAILED" >&2
   exit 1
 fi
-echo "check-plugins-fail-closed: OK (missing and broken jwt-headers.so both serve nothing)"
+echo "check-plugins-fail-closed: OK (missing and broken jwt-headers.so, missing redirect-passthrough.so: all serve nothing)"
