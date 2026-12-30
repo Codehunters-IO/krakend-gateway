@@ -96,6 +96,12 @@ endpoints:
     backend: auth_bff
     product: platform
     auth: public
+    # redirect_passthrough: auth-bff answers this hop with a 302. Followed inside
+    # the edge (lura's default, CE has no switch for it) it broke the flow
+    # (27-REVIEW CR-01): login 500s on the unreachable Keycloak URL, the callback
+    # loses the __Host-sid Set-Cookie, and logout consumes the end-session
+    # redirect instead of sending the browser to Keycloak.
+    redirect_passthrough: true
     input_headers: *auth
     rate_limit:
       max_rate: 20
@@ -110,6 +116,8 @@ endpoints:
     backend: auth_bff
     product: platform
     auth: public
+    # 302 hop: see redirect_passthrough on /auth/login/{provider}.
+    redirect_passthrough: true
     timeout: 10s
     input_headers: *auth
     input_query_strings:
@@ -136,6 +144,8 @@ endpoints:
     backend: auth_bff
     product: platform
     auth: public
+    # 302 hop: see redirect_passthrough on /auth/login/{provider}.
+    redirect_passthrough: true
     timeout: 10s
     input_headers: *auth
 
