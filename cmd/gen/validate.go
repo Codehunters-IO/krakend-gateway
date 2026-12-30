@@ -35,6 +35,7 @@ func Validate(spec Spec) []error {
 			errs = append(errs, fmt.Errorf("%sproduct[%s]: invalid prefix %q", originPrefix(p.Origin), name, p.Prefix))
 		}
 	}
+	errs = append(errs, checkPrefixOwnership(spec)...)
 	seen := map[string]string{}
 	for i, e := range spec.Endpoints {
 		where := fmt.Sprintf("endpoint[%d] %s %s", i, e.Method, e.Path)
@@ -129,6 +130,42 @@ func Validate(spec Spec) []error {
 	return append(errs, checkRoleOverlap(spec)...)
 }
 
+// platformProduct is the one product allowed the empty prefix: the platform's
+// own surface (/auth/...) lives at the root.
+const platformProduct = "platform"
+
+// checkPrefixOwnership gives every application product its own namespace
+// (27-REVIEW WR-02, T-27-04). An empty prefix shares the platform's root and a
+// shared prefix shares another application's, which is where a crafted public
+// route starts exempting someone else's protected one.
+func checkPrefixOwnership(spec Spec) []error {
+	names := make([]string, 0, len(spec.Products))
+	for name := range spec.Products {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var errs []error
+	owner := map[string]string{}
+	for _, name := range names {
+		p := spec.Products[name]
+		if name == platformProduct {
+			continue
+		}
+		if p.Prefix == "" {
+			errs = append(errs, fmt.Errorf("%sproduct[%s]: a non-platform product needs a non-empty prefix",
+				originPrefix(p.Origin), name))
+			continue
+		}
+		if first, dup := owner[p.Prefix]; dup {
+			errs = append(errs, fmt.Errorf("%sproduct[%s]: prefix %q is already used by product %q (%s)",
+				originPrefix(p.Origin), name, p.Prefix, first, spec.Products[first].Origin))
+			continue
+		}
+		owner[p.Prefix] = name
+	}
+	return errs
+}
+
 func originPrefix(origin string) string {
 	if origin == "" {
 		return ""
@@ -154,7 +191,7 @@ func checkInputHeaders(where string, e Endpoint) []error {
 		if name == "*" {
 			errs = append(errs, fmt.Errorf("%s: input_headers must not contain \"*\"; list each header", where))
 		}
-		if strings.EqualFold(name, "Cookie") && e.Product != "platform" {
+		if strings.EqualFold(name, "Cookie") && e.Product != platformProduct {
 			errs = append(errs, fmt.Errorf("%s: Cookie must not reach an application backend; the session "+
 				"id is a bearer credential", where))
 		}
