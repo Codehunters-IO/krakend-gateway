@@ -10,6 +10,7 @@
       "host_env": "AUTH_BFF_HOST",
       "host_default": "http://host.docker.internal:8086",
       "disable_host_sanitize": false,
+      "redirect_passthrough": true,
       "input_headers": [
         "Accept",
         "Content-Type",
@@ -37,6 +38,7 @@
       "host_env": "AUTH_BFF_HOST",
       "host_default": "http://host.docker.internal:8086",
       "disable_host_sanitize": false,
+      "redirect_passthrough": true,
       "input_headers": [
         "Accept",
         "Content-Type",
@@ -71,6 +73,7 @@
       "host_env": "AUTH_BFF_HOST",
       "host_default": "http://host.docker.internal:8086",
       "disable_host_sanitize": false,
+      "redirect_passthrough": false,
       "input_headers": [
         "Accept",
         "Content-Type",
@@ -94,6 +97,7 @@
       "host_env": "AUTH_BFF_HOST",
       "host_default": "http://host.docker.internal:8086",
       "disable_host_sanitize": false,
+      "redirect_passthrough": true,
       "input_headers": [
         "Accept",
         "Content-Type",
@@ -117,6 +121,7 @@
       "host_env": "AUTH_BFF_HOST",
       "host_default": "http://host.docker.internal:8086",
       "disable_host_sanitize": false,
+      "redirect_passthrough": false,
       "input_headers": [
         "Accept",
         "Content-Type",

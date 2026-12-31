@@ -237,6 +237,14 @@
           "disable_host_sanitize": true,
           {{- end }}
           "host": ["{{ env $e.host_env | default $e.host_default }}"]
+          {{- /* lura's default client follows up to 10 redirects, and KrakenD CE
+                 ignores the Enterprise-only "do not follow" client option, so the
+                 OIDC hops (login, callback, logout) need the
+                 krakend-redirect-passthrough client plugin: the browser must get
+                 the auth-bff 3xx with its Location and every Set-Cookie line. */}}
+          {{- if $e.redirect_passthrough }},
+          "extra_config": { "plugin/http-client": { "name": "krakend-redirect-passthrough" } }
+          {{- end }}
         }
       ]
     }

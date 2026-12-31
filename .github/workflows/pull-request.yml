@@ -143,6 +143,26 @@ jobs:
       - name: Prove a broken plugin means no route is served
         run: make plugins-fail-closed
 
+  # 27-REVIEW CR-01: KrakenD follows backend redirects by default, which broke
+  # login, callback and logout. The built image runs against a stub auth-bff
+  # that answers 302 + Location + Set-Cookie, and the edge must hand that 302
+  # to the client with the same Location and the __Host-sid cookie intact.
+  auth-redirects:
+    name: Auth redirect pass-through smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # TLS is on in config/settings/tls.json, so the edge needs a certificate.
+      - name: Generate the development certificate
+        run: make tls-dev-cert
+
+      - name: Build the edge image
+        run: make build
+
+      - name: Prove the OIDC hops return auth-bff's redirects
+        run: make smoke-auth-redirects
+
   # ci-templates has no Go workflow — its stacks are java, contracts, krakend,
   # nginx and react — and the krakend ones only build the image and audit the
   # configuration. So the plugins' own tests ran nowhere: 34 of them when this

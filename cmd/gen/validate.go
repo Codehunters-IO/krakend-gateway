@@ -72,6 +72,10 @@ func Validate(spec Spec) []error {
 				"no-op (got %q): decoded responses get an edge Cache-Control", where, e.Product,
 				effectiveOutputEncoding(spec, e)))
 		}
+		if e.RedirectPassthrough && effectiveOutputEncoding(spec, e) != "no-op" {
+			errs = append(errs, fmt.Errorf("%s: redirect_passthrough needs output_encoding no-op; a "+
+				"decoded endpoint turns the backend 3xx into an error", where))
+		}
 		if e.Auth != "public" && e.Auth != "protected" {
 			errs = append(errs, fmt.Errorf("%s: invalid auth %q", where, e.Auth))
 		}

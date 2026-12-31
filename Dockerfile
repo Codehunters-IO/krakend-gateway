@@ -20,6 +20,12 @@ COPY plugins/session-resolver/ /app/plugins/session-resolver/
 WORKDIR /app/plugins/session-resolver
 RUN go build -buildmode=plugin -o /app/session-resolver.so .
 
+# The only http-client plugin: it returns auth-bff's 3xx and Set-Cookie to the
+# browser instead of following them (CE ignores the Enterprise no-redirect key).
+COPY plugins/redirect-passthrough/ /app/plugins/redirect-passthrough/
+WORKDIR /app/plugins/redirect-passthrough
+RUN go build -buildmode=plugin -o /app/redirect-passthrough.so .
+
 # The route generator gets its own stage. cmd/gen/go.mod declares go 1.26.5,
 # and the plugin builder above is pinned to the Go toolchain the KrakenD binary
 # was built with (1.25.7, ADR-0009, make plugins-abi) -- bumping it to fit gen
@@ -40,6 +46,7 @@ COPY --from=plugin-builder /app/trace-context.so /opt/krakend/plugins/trace-cont
 COPY --from=plugin-builder /app/gateway-timeout.so /opt/krakend/plugins/gateway-timeout.so
 COPY --from=plugin-builder /app/accept-language.so /opt/krakend/plugins/accept-language.so
 COPY --from=plugin-builder /app/session-resolver.so /opt/krakend/plugins/session-resolver.so
+COPY --from=plugin-builder /app/redirect-passthrough.so /opt/krakend/plugins/redirect-passthrough.so
 
 # The image ships the TEMPLATE and its settings, not a pre-rendered
 # krakend.json, and renders at container start. An earlier revision rendered

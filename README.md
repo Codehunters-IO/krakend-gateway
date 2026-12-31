@@ -27,12 +27,13 @@ krakend-gateway/
 │       ├── security_headers.json     # Cabeceras de seguridad edge (HSTS, X-Frame, nosniff)
 │       ├── tls.json                  # TLS del edge
 │       └── client_tls.json           # Verificacion de certs hacia backends
-├── plugins/                          # Cinco plugins Go, en orden de ejecucion:
+├── plugins/                          # Cinco plugins de servidor, en orden de ejecucion, y uno de cliente:
 │   ├── gateway-timeout/              #   envuelve el ciclo completo, 5xx tardio -> 504
 │   ├── accept-language/              #   Accept-Language por defecto si falta
 │   ├── trace-context/                #   propagacion W3C Trace Context
 │   ├── session-resolver/             #   cookie de sesion -> Authorization: Bearer
 │   ├── jwt-headers/                  #   validacion JWT contra JWKS + claims a headers
+│   ├── redirect-passthrough/         #   cliente HTTP: devuelve el 3xx de auth-bff al navegador
 │   └── build/                        # Plugins compilados (.so)
 ├── scripts/
 │   └── check-plugin-chain-order.sh   # Guarda el orden del chain (ver docs/session-flow.md)
@@ -183,7 +184,7 @@ make build
 | `make build` | Construye imagen Docker de produccion |
 | `make plugin-build` | Compila todos los plugins con Docker |
 | `make plugin-check` | Verifica que plugins + config son validos |
-| `make plugins-test` | `go test` + `go vet` en los cinco modulos de plugins |
+| `make plugins-test` | `go test` + `go vet` en los seis modulos de plugins |
 | `make plugins-abi` | Falla si el Go del builder de plugins se desvia del de la imagen KrakenD |
 | `make jwt-issuer` | Falla si el edge declara algo distinto de exactamente un `issuer` |
 | `make settings-check` | Falla si `settings/` declara una clave que el template no lee |
@@ -193,8 +194,8 @@ make build
 | `make plugin-test-counts` | Falla si el contador de tests por plugin del README deriva de las suites reales |
 | `make ports-check` | Falla si compose publica un puerto que nada sirve dentro del contenedor |
 | `make smoke-headers` | Arranca el gateway y comprueba las cabeceras de seguridad en una respuesta real (ADR-0001) |
-| `make plugins-loaded` | Falla si el gateway en marcha no registro los cinco plugins |
-| `make plugins-fail-closed` | Arranca la imagen construida sin `jwt-headers.so` y con uno roto, y comprueba que no sirve ninguna ruta |
+| `make plugins-loaded` | Falla si el gateway en marcha no registro los seis plugins |
+| `make plugins-fail-closed` | Arranca la imagen construida sin `jwt-headers.so`, con uno roto y sin `redirect-passthrough.so`, y comprueba que no sirve ninguna ruta |
 | `make gen` | Regenera `config/settings/endpoints.json` desde `endpoints.yaml` |
 | `make gen PRODUCTS=a,b` | Regenera cargando solo esos productos |
 | `make gen-check` | Falla si `endpoints.json` esta desincronizado con `endpoints.yaml` |
@@ -409,6 +410,7 @@ El gateway utiliza varios plugins custom registrados como HTTP server middleware
 | **trace-context** | Propaga headers W3C Traceparent/Tracestate. Genera trace IDs si no existen | `trace_context.json` |
 | **session-resolver** | Lee la sesion `v1:session:{sid}` de Valkey (escrita por `auth-bff`) y la convierte en `Authorization: Bearer` antes de `jwt-headers`. Bearer entrante siempre pasa sin tocar (modo dual browser/MCP/CI) | `session.json` |
 | **jwt-headers** | Valida JWT contra JWKS de Keycloak y mapea claims a headers HTTP (x-username, x-user-roles, x-user-id) | `jwt.json` |
+| **redirect-passthrough** | Plugin de **cliente** (`plugin/http-client`), no de servidor: devuelve los `3xx` y todos los `Set-Cookie` de auth-bff al llamante en los saltos OIDC (login, callback, logout) en vez de seguirlos dentro del contenedor. KrakenD CE ignora `backend/http/client.no_redirect` (es de Enterprise), por eso existe. El entrypoint lo carga con `krakend test-plugin -c` | `extra_config` del backend |
 
 Orden de ejecucion real (izquierda = primero en ver la peticion):
 `gateway-timeout → accept-language → trace-context → session-resolver → jwt-headers`.
@@ -424,7 +426,7 @@ Valkey y el runbook completo estan en
 
 ### Cobertura de tests
 
-Los cinco modulos tienen tests, y corren en CI (`make plugins-test`, job
+Los seis modulos tienen tests, y corren en CI (`make plugins-test`, job
 `Plugin tests` de cada PR):
 
 | Plugin | Funciones `Test*` | Que cubren |
@@ -434,6 +436,7 @@ Los cinco modulos tienen tests, y corren en CI (`make plugins-test`, job
 | `jwt-headers` | 40 | Firma, `iss`, algoritmo fuera del allowlist, claims requeridos, cabeceras del rechazo, roles por endpoint y modo observacion, y el rechazo de carga cuando la introspeccion no trae credenciales |
 | `trace-context` | 16 | Propagacion, fallback de `Trace-Id`, generacion, 18 formas malformadas |
 | `accept-language` | 13 | Default solo cuando falta, nunca pisa al cliente |
+| `redirect-passthrough` | 10 | `302`/`303` y `Location` devueltos sin seguirlos, los dos `Set-Cookie` intactos y en orden, metodo/body/`Cookie` al backend, hop-by-hop fuera, `502` sin detalle, deadline → `504` |
 
 Los contadores no son a mano: `scripts/check-plugin-test-counts.sh` los compara con las
 funciones `Test*` en disco y falla si derivan, porque ya derivaron dos veces —

@@ -17,8 +17,8 @@ func TestParseSampleYAML(t *testing.T) {
 	if err := yaml.Unmarshal(raw, &spec); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if len(spec.Endpoints) != 3 {
-		t.Fatalf("endpoints: got %d want 3", len(spec.Endpoints))
+	if len(spec.Endpoints) != 4 {
+		t.Fatalf("endpoints: got %d want 4", len(spec.Endpoints))
 	}
 	if spec.Endpoints[0].Path != "/api/ping" {
 		t.Errorf("path: got %q", spec.Endpoints[0].Path)
@@ -90,5 +90,15 @@ func TestDecode_NoEdgeCacheFlag(t *testing.T) {
 	}
 	if !spec.Products["app"].NoEdgeCache {
 		t.Errorf("no_edge_cache not set: %+v", spec.Products["app"])
+	}
+}
+
+func TestDecodeStrict_AcceptsRedirectPassthrough(t *testing.T) {
+	spec, err := decodeStrict([]byte(strictEndpointHead + "    redirect_passthrough: true\n"))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !spec.Endpoints[0].RedirectPassthrough {
+		t.Errorf("redirect_passthrough not set: %+v", spec.Endpoints[0])
 	}
 }

@@ -8,7 +8,7 @@ BUILDER_IMAGE = krakend/builder:2.13.4
 LOCAL_BUILDER_IMAGE = codehunters-plugin-builder:local
 KRAKEND_IMAGE = krakend:2.13.4
 
-PLUGINS = jwt-headers trace-context accept-language gateway-timeout session-resolver
+PLUGINS = jwt-headers trace-context accept-language gateway-timeout session-resolver redirect-passthrough
 
 CERTS_DIR = certs
 TLS_CN ?= localhost
@@ -26,7 +26,7 @@ ENDPOINTS_JSON = $(SETTINGS_DIR)/endpoints.json
 # Note: make dev does not regenerate endpoints.json; it uses what's on disk.
 PRODUCTS ?=
 
-.PHONY: help check run build generate gen gen-check clean plugin-build plugin-check plugins-test plugin-test-counts plugins-abi krakend-major jwt-issuer settings-check template-env-check authz-check gen-sample ports-check smoke-headers plugins-loaded plugins-fail-closed up down logs dev builder tls-dev-cert tls-clean
+.PHONY: help check run build generate gen gen-check clean plugin-build plugin-check plugins-test plugin-test-counts plugins-abi krakend-major jwt-issuer settings-check template-env-check authz-check gen-sample ports-check smoke-headers auth-redirect-check smoke-auth-redirects plugins-loaded plugins-fail-closed up down logs dev builder tls-dev-cert tls-clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -56,6 +56,7 @@ check: gen-check ## Validate KrakenD configuration (regen + drift + config guard
 	FC_SETTINGS="$(SETTINGS_DIR)" \
 	./scripts/krakend-check.sh "$(CONFIG_DIR)/krakend.tmpl"
 	@./scripts/check-plugin-chain-order.sh
+	@./scripts/check-auth-redirect-passthrough.sh
 
 generate: ## Generate the final krakend.json from templates
 	@FC_ENABLE=1 \
@@ -135,6 +136,9 @@ gen-sample: ## Prove the runtime merge with the sample application spec (D-06)
 ports-check: ## Fail if compose publishes a port nothing in the container serves
 	./scripts/check-published-ports.sh
 
+auth-redirect-check: ## Fail if an OIDC hop renders without the redirect pass-through client plugin
+	./scripts/check-auth-redirect-passthrough.sh
+
 smoke-headers: ## ADR-0001's confirmation: the security headers off a real socket
 	./scripts/smoke-security-headers.sh
 
@@ -157,6 +161,9 @@ plugins-loaded: ## Fail if the running gateway did not register every plugin
 
 plugins-fail-closed: ## D-10: an edge whose auth plugin cannot load serves nothing
 	./scripts/check-plugins-fail-closed.sh codehunters-gw-krakend
+
+smoke-auth-redirects: ## CR-01: the built image returns auth-bff's 302 + Set-Cookie on the OIDC hops
+	./scripts/smoke-auth-redirects.sh codehunters-gw-krakend
 
 down: ## Stop docker-compose services
 	docker compose down
