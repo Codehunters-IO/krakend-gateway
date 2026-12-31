@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -104,11 +106,11 @@ endpoints:
 func TestMerge_DuplicateExposedRoute(t *testing.T) {
 	globex := `
 products:
-  globex: {prefix: "", backend: globex_svc}
+  globex: {prefix: /api/acme, backend: globex_svc}
 backends:
   globex_svc: {host_default: "http://host.docker.internal:9003", host_env: GLOBEX_HOST}
 endpoints:
-  - {path: /api/acme/whoami, method: GET, product: globex, auth: public, input_headers: [Accept]}
+  - {path: /whoami, method: GET, product: globex, auth: public, input_headers: [Accept]}
 `
 	mergeErr(t, []NamedSpec{{"acme.yaml", []byte(acmeSpec)}, {"globex.yaml", []byte(globex)}},
 		"duplicate endpoint", "acme.yaml", "globex.yaml")
@@ -146,5 +148,61 @@ func TestMerge_ProductsFilterAfterMerge(t *testing.T) {
 	}
 	if _, err := GenerateSpecs(specs, []string{"ghost"}); err == nil {
 		t.Fatal("want an error for an unknown product, got nil")
+	}
+}
+
+// globexSpec is a second application file whose backend reads hostEnv.
+func globexSpec(hostEnv string) string {
+	return `
+products:
+  globex: {prefix: /globex, backend: globex_svc}
+backends:
+  globex_svc: {host_default: "http://host.docker.internal:9003", host_env: ` + hostEnv + `}
+endpoints:
+  - {path: /whoami, method: GET, product: globex, auth: public, input_headers: [Accept]}
+`
+}
+
+// WR-02 / T-27-04: two backend keys on one variable means whoever sets it
+// routes both files' traffic, so the second file to claim it is refused.
+func TestMerge_HostEnvClaimedByAnotherFile(t *testing.T) {
+	mergeErr(t, []NamedSpec{{"acme.yaml", []byte(acmeSpec)}, {"globex.yaml", []byte(globexSpec("ACME_HOST"))}},
+		`globex.yaml: backend "globex_svc": host_env "ACME_HOST" is already claimed by acme.yaml`)
+}
+
+func TestMerge_AppBackendCannotUsePlatformEnv(t *testing.T) {
+	for _, env := range []string{"AUTH_BFF_HOST", "VALKEY_PASSWORD", "INTERNAL_SHARED_SECRET", "KEYCLOAK_JWKS_URL"} {
+		mergeErr(t, []NamedSpec{{"platform.yaml", []byte(platformSpec)}, {"globex.yaml", []byte(globexSpec(env))}},
+			`globex.yaml: backend "globex_svc": host_env "`+env+`" is reserved for the platform`)
+	}
+}
+
+func TestMerge_PlatformFileMayUseAuthBffHost(t *testing.T) {
+	if _, err := GenerateSpecs([]NamedSpec{readSpec(t, "../../endpoints.yaml")}, nil); err != nil {
+		t.Fatalf("the platform spec must merge on its own, got %v", err)
+	}
+}
+
+// Every variable the edge reads for itself is off limits as an application's
+// host_env: the template would hand its value to the router as a backend host.
+func TestReservedHostEnv_CoversTemplateEnv(t *testing.T) {
+	sources := map[string]*regexp.Regexp{
+		"../../config/krakend.tmpl":  regexp.MustCompile(`env "([A-Z][A-Z0-9_]*)"`),
+		"../../docker/entrypoint.sh": regexp.MustCompile(`\$\{?([A-Z][A-Z0-9_]*)`),
+		"../../docker-compose.yml":   regexp.MustCompile(`(?m)^\s*- ([A-Z][A-Z0-9_]*)=`),
+	}
+	for path, re := range sources {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
+			if !isReservedHostEnv(m[1]) {
+				t.Errorf("%s reads %s, which reservedHostEnv does not cover", path, m[1])
+			}
+		}
+	}
+	if len(reservedHostEnv) == 0 {
+		t.Fatal("reservedHostEnv is empty")
 	}
 }

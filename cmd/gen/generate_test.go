@@ -34,13 +34,14 @@ func TestGenerate_ValidationErrorsAbort(t *testing.T) {
 
 const twoProductSpec = `
 products:
-  forgeos: {prefix: "", backend: forgeos}
-  vitxo:   {prefix: /vitxo, backend: forgeos}
+  platform: {prefix: "", backend: forgeos}
+  vitxo:    {prefix: /vitxo, backend: forgeos}
 backends:
   forgeos: {host_default: "http://x:8080", host_env: FORGEOS_HOST}
 endpoints:
-  - {path: /api/ping, method: GET, product: forgeos, auth: public, input_headers: [Accept]}
-  - {path: /api/orders, method: POST, product: vitxo, auth: protected, input_headers: [Accept]}
+  - {path: /api/ping, method: GET, product: platform, auth: public, input_headers: [Accept]}
+  - {path: /api/orders, method: POST, product: vitxo, auth: protected, input_headers: [Accept],
+     roles: {claim: resource_access.vitxo-api.roles, any_of: [user]}}
 `
 
 func decode(t *testing.T, j []byte) map[string]any {
@@ -98,12 +99,12 @@ func TestGenerateWithProducts_UnknownProductErrors(t *testing.T) {
 // Review Focus 2: a correctly spelled product that owns nothing is still an empty gateway.
 const emptyProductSpec = `
 products:
-  forgeos: {prefix: "", backend: forgeos}
-  empty:   {prefix: /empty, backend: forgeos}
+  platform: {prefix: "", backend: forgeos}
+  empty:    {prefix: /empty, backend: forgeos}
 backends:
   forgeos: {host_default: "http://x:8080", host_env: FORGEOS_HOST}
 endpoints:
-  - {path: /api/ping, method: GET, product: forgeos, auth: public, input_headers: [Accept]}
+  - {path: /api/ping, method: GET, product: platform, auth: public, input_headers: [Accept]}
 `
 
 func TestGenerateWithProducts_EmptyResultErrors(t *testing.T) {

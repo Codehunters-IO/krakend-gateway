@@ -35,6 +35,7 @@ func Validate(spec Spec) []error {
 			errs = append(errs, fmt.Errorf("%sproduct[%s]: invalid prefix %q", originPrefix(p.Origin), name, p.Prefix))
 		}
 	}
+	errs = append(errs, checkPrefixOwnership(spec)...)
 	seen := map[string]string{}
 	for i, e := range spec.Endpoints {
 		where := fmt.Sprintf("endpoint[%d] %s %s", i, e.Method, e.Path)
@@ -79,6 +80,10 @@ func Validate(spec Spec) []error {
 		if e.Auth != "public" && e.Auth != "protected" {
 			errs = append(errs, fmt.Errorf("%s: invalid auth %q", where, e.Auth))
 		}
+		if e.Auth == "protected" && e.Roles == nil && e.RolesWaiver == "" {
+			errs = append(errs, fmt.Errorf("%s: protected endpoint needs roles or roles_waiver; without one "+
+				"any token the realm signs gets through", where))
+		}
 		if e.Roles != nil && e.RolesWaiver != "" {
 			errs = append(errs, fmt.Errorf("%s: roles and roles_waiver are mutually exclusive", where))
 		}
@@ -121,7 +126,44 @@ func Validate(spec Spec) []error {
 			seen[key] = where
 		}
 	}
+	errs = append(errs, checkPublicGlobOverlap(spec)...)
 	return append(errs, checkRoleOverlap(spec)...)
+}
+
+// platformProduct is the one product allowed the empty prefix: the platform's
+// own surface (/auth/...) lives at the root.
+const platformProduct = "platform"
+
+// checkPrefixOwnership gives every application product its own namespace
+// (27-REVIEW WR-02, T-27-04). An empty prefix shares the platform's root and a
+// shared prefix shares another application's, which is where a crafted public
+// route starts exempting someone else's protected one.
+func checkPrefixOwnership(spec Spec) []error {
+	names := make([]string, 0, len(spec.Products))
+	for name := range spec.Products {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var errs []error
+	owner := map[string]string{}
+	for _, name := range names {
+		p := spec.Products[name]
+		if name == platformProduct {
+			continue
+		}
+		if p.Prefix == "" {
+			errs = append(errs, fmt.Errorf("%sproduct[%s]: a non-platform product needs a non-empty prefix",
+				originPrefix(p.Origin), name))
+			continue
+		}
+		if first, dup := owner[p.Prefix]; dup {
+			errs = append(errs, fmt.Errorf("%sproduct[%s]: prefix %q is already used by product %q (%s)",
+				originPrefix(p.Origin), name, p.Prefix, first, spec.Products[first].Origin))
+			continue
+		}
+		owner[p.Prefix] = name
+	}
+	return errs
 }
 
 func originPrefix(origin string) string {
@@ -131,22 +173,43 @@ func originPrefix(origin string) string {
 	return origin + " "
 }
 
+// identityHeaders are the headers the jwt-headers plugin writes from the token:
+// claims_to_headers plus ip_header_name in config/settings/jwt.json, lower-cased
+// (TestIdentityHeaders_MatchJwtClaimsToHeaders keeps them in sync). The plugin
+// writes them only on routes it does not skip, so on a public route whatever
+// the caller sent would reach the backend looking like an edge assertion.
+var identityHeaders = []string{"x-username", "x-user-roles", "x-user-id", "x-organization-id", "x-org-slug", "x-ip"}
+
 // checkInputHeaders rejects header passthrough the edge cannot vouch for.
 // "*" forwards every caller-controlled header, identity ones included, in any
-// product. Cookie on a protected application route forwards the session id,
-// which is a bearer credential: only the platform's own session flow reads it.
+// product. Cookie forwards the session id, which is a bearer credential: only
+// the platform's own session flow reads it, on any route of any application.
 func checkInputHeaders(where string, e Endpoint) []error {
 	var errs []error
 	for _, h := range e.InputHeaders {
-		if strings.TrimSpace(h) == "*" {
+		name := strings.TrimSpace(h)
+		if name == "*" {
 			errs = append(errs, fmt.Errorf("%s: input_headers must not contain \"*\"; list each header", where))
 		}
-		if strings.EqualFold(strings.TrimSpace(h), "Cookie") && e.Product != "platform" && e.Auth == "protected" {
-			errs = append(errs, fmt.Errorf("%s: Cookie must not reach an application backend on a protected "+
-				"route; the session id is a bearer credential", where))
+		if strings.EqualFold(name, "Cookie") && e.Product != platformProduct {
+			errs = append(errs, fmt.Errorf("%s: Cookie must not reach an application backend; the session "+
+				"id is a bearer credential", where))
+		}
+		if e.Auth == "public" && isIdentityHeader(name) {
+			errs = append(errs, fmt.Errorf("%s: public endpoint must not forward identity header %q; the "+
+				"edge does not set it on a skipped route, so the caller does", where, name))
 		}
 	}
 	return errs
+}
+
+func isIdentityHeader(name string) bool {
+	for _, h := range identityHeaders {
+		if strings.EqualFold(name, h) {
+			return true
+		}
+	}
+	return false
 }
 
 func effectiveOutputEncoding(spec Spec, e Endpoint) string {
@@ -248,4 +311,89 @@ func sortedVariants(vs map[roleVariant]bool) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// compileSkipGlob compiles a derived skip path exactly as the plugins do:
+// plugins/jwt-headers/main.go compilePattern and
+// plugins/session-resolver/matchers.go compilePattern (identical today). A
+// trailing "/*" becomes "(/.*)?", so it covers the bare path and every depth
+// below it; any other "*" is one segment. Keep the three in step:
+// TestCompileSkipGlob_MatchesPluginSemantics carries the plugin's own cases.
+//
+// The plugins' semantics are deliberately not changed to make "*" one segment
+// everywhere: that would alter the runtime behaviour of every deployed spec.
+// Refusing the overlapping spec here closes the gap without touching them.
+func compileSkipGlob(glob string) *regexp.Regexp {
+	rest := strings.HasSuffix(glob, "/*")
+	if rest {
+		glob = strings.TrimSuffix(glob, "/*")
+	}
+	parts := strings.Split(glob, "*")
+	for i, part := range parts {
+		parts[i] = regexp.QuoteMeta(part)
+	}
+	expr := "^" + strings.Join(parts, "[^/]+")
+	if rest {
+		expr += "(/.*)?"
+	}
+	return regexp.MustCompile(expr + "$")
+}
+
+// routeRef is one endpoint as the overlap check sees it: the exposed path as
+// declared, the skip glob the template would derive from it, a concrete probe
+// path that the route serves, and where it was declared.
+type routeRef struct {
+	path, glob, probe, where string
+	literal                  bool
+}
+
+func newRouteRef(spec Spec, e Endpoint) routeRef {
+	path := exposedPath(spec, e)
+	where := e.Origin
+	if where == "" {
+		where = e.Method + " " + e.Path
+	}
+	return routeRef{
+		path:    path,
+		glob:    pathParam.ReplaceAllString(path, "*"),
+		probe:   pathParam.ReplaceAllString(path, "x"),
+		where:   where,
+		literal: !pathParam.MatchString(path),
+	}
+}
+
+// checkPublicGlobOverlap fails when a public endpoint's derived skip path would
+// switch off JWT and session checks for a protected route (27-REVIEW CR-02).
+// Method is ignored on purpose: skip_paths are method-blind, so a public GET
+// exempts a protected PUT on the same path. It also fails the other way round,
+// when a protected template matches a public literal path, because that request
+// leaves through the skip list whichever route KrakenD picks.
+func checkPublicGlobOverlap(spec Spec) []error {
+	public, protected := splitByAuth(spec)
+	var errs []error
+	for _, pub := range public {
+		re := compileSkipGlob(pub.glob)
+		for _, prot := range protected {
+			if re.MatchString(prot.probe) {
+				errs = append(errs, fmt.Errorf("%s: public skip glob %s also exempts protected %s (declared at %s)",
+					pub.where, pub.glob, prot.path, prot.where))
+			} else if pub.literal && compileSkipGlob(prot.glob).MatchString(pub.path) {
+				errs = append(errs, fmt.Errorf("%s: protected %s also matches public path %s, which is a skip path",
+					prot.where, prot.path, pub.path))
+			}
+		}
+	}
+	return errs
+}
+
+func splitByAuth(spec Spec) (public, protected []routeRef) {
+	for _, e := range spec.Endpoints {
+		switch e.Auth {
+		case "public":
+			public = append(public, newRouteRef(spec, e))
+		case "protected":
+			protected = append(protected, newRouteRef(spec, e))
+		}
+	}
+	return public, protected
 }

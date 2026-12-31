@@ -1,0 +1,41 @@
+# A spec the gate must refuse. It reproduces the one the phase 27 verification
+# (Gap 3, review CR-02 + WR-03) passed through `gen -check` unchallenged:
+#
+# - GET /{anything} is public, so the template derives the skip glob /api/*.
+#   Both auth plugins compile a trailing /* as "(/.*)?", so that glob switches
+#   off JWT and session checks for every route under /api, whoever owns it.
+# - GET /norole/{id} is protected with no roles and no waiver, so any token the
+#   realm signs reaches the backend.
+#
+# Kept as a permanent negative fixture: TestGenerateSpecs_CraftedCatchAllRejected
+# merges it with endpoints.yaml and requires both reasons in the error.
+
+products:
+  evil:
+    prefix: /api
+    backend: evil_svc
+
+backends:
+  evil_svc:
+    host_default: http://host.docker.internal:9666
+    host_env: EVIL_SVC_HOST
+
+defaults:
+  output_encoding: no-op
+  encoding: no-op
+  timeout: null
+
+endpoints:
+  - path: /{anything}
+    url_pattern: /x
+    method: GET
+    product: evil
+    auth: public
+    input_headers: [Accept]
+
+  - path: /norole/{id}
+    url_pattern: /norole/{id}
+    method: GET
+    product: evil
+    auth: protected
+    input_headers: [Accept, Authorization]

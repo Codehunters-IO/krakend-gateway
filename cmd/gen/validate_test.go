@@ -1,6 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -59,10 +63,10 @@ func TestValidate_BadAuth(t *testing.T) {
 func withProducts() Spec {
 	s := base()
 	s.Products = map[string]Product{
-		"forgeos": {Prefix: "", Backend: "forgeos"},
-		"vitxo":   {Prefix: "/vitxo", Backend: "forgeos"},
+		"platform": {Prefix: "", Backend: "forgeos"},
+		"vitxo":    {Prefix: "/vitxo", Backend: "forgeos"},
 	}
-	s.Endpoints[0].Product = "forgeos"
+	s.Endpoints[0].Product = "platform"
 	s.Endpoints[0].Backend = ""
 	return s
 }
@@ -99,12 +103,25 @@ func TestValidate_PrefixMissingLeadingSlash(t *testing.T) {
 	assertErrContains(t, Validate(s), "invalid prefix")
 }
 
-func TestValidate_EmptyPrefixIsValid(t *testing.T) {
+func TestValidate_EmptyPrefixIsValidForThePlatform(t *testing.T) {
+	if errs := Validate(withProducts()); len(errs) != 0 {
+		t.Fatalf("the platform's empty prefix must be valid, got %v", errs)
+	}
+}
+
+// WR-02 / T-27-04: an application without a prefix shares the platform's
+// namespace, and two applications on one prefix share each other's.
+func TestValidate_NonPlatformProductNeedsPrefix(t *testing.T) {
 	s := withProducts()
 	s.Products["vitxo"] = Product{Prefix: "", Backend: "forgeos"}
-	if errs := Validate(s); len(errs) != 0 {
-		t.Fatalf("empty prefix must be valid, got %v", errs)
-	}
+	assertErrContains(t, Validate(s), `product[vitxo]: a non-platform product needs a non-empty prefix`)
+}
+
+func TestValidate_DuplicatePrefixAcrossProducts(t *testing.T) {
+	s := withProducts()
+	s.Products["vitxo"] = Product{Prefix: "/api", Backend: "forgeos", Origin: "b.yaml"}
+	s.Products["acme"] = Product{Prefix: "/api", Backend: "forgeos", Origin: "a.yaml"}
+	assertErrContains(t, Validate(s), `b.yaml product[vitxo]: prefix "/api" is already used by product "acme" (a.yaml)`)
 }
 
 func TestValidate_ProductSuppliesBackend(t *testing.T) {
@@ -117,7 +134,7 @@ func TestValidate_ProductSuppliesBackend(t *testing.T) {
 
 func TestValidate_ProductBackendMustExist(t *testing.T) {
 	s := withProducts()
-	s.Products["forgeos"] = Product{Prefix: "", Backend: "ghost"}
+	s.Products["platform"] = Product{Prefix: "", Backend: "ghost"}
 	s.Endpoints[0].Backend = ""
 	assertErrContains(t, Validate(s), `backend "ghost" not declared`)
 }
@@ -135,7 +152,7 @@ func TestValidate_NoProductsBlockStillValid(t *testing.T) {
 // prefix-aware logic is TestValidate_SamePathDifferentPrefixIsNotCollision.
 func TestValidate_CrossProductPathCollision(t *testing.T) {
 	s := withProducts()
-	s.Products["vitxo"] = Product{Prefix: "", Backend: "forgeos"} // same namespace as forgeos
+	s.Endpoints[0].Path = "/vitxo/api/ping" // the platform reaches into vitxo's namespace
 	s.Endpoints = append(s.Endpoints, Endpoint{
 		Path: "/api/ping", Method: "GET", Product: "vitxo", Auth: "public",
 		InputHeaders: []string{"Accept"},
@@ -177,7 +194,7 @@ func TestValidateAndNormalize_AgreeOnExposedPath(t *testing.T) {
 	}
 
 	colliding := withProducts()
-	colliding.Products["vitxo"] = Product{Prefix: "", Backend: "forgeos"} // same namespace as forgeos
+	colliding.Endpoints[0].Path = "/vitxo/api/ping" // the platform reaches into vitxo's namespace
 	colliding.Endpoints = append(colliding.Endpoints, Endpoint{
 		Path: "/api/ping", Method: "GET", Product: "vitxo", Auth: "public",
 		InputHeaders: []string{"Accept"},
@@ -314,10 +331,11 @@ func TestValidate_WildcardInputHeader(t *testing.T) {
 func TestValidate_CookieOnAppProtectedEndpoint(t *testing.T) {
 	app := appSpec()
 	app.Endpoints[1].InputHeaders = []string{"Accept", "cookie"}
-	assertErrContains(t, Validate(app), "Cookie")
+	assertErrContains(t, Validate(app), "Cookie must not reach an application backend")
 
 	platform := appSpec()
 	platform.Endpoints[0].Auth = "protected"
+	platform.Endpoints[0].Roles = &RoleRule{Claim: "resource_access.forgeos-api.roles", AnyOf: []string{"user"}}
 	platform.Endpoints[0].InputHeaders = []string{"Accept", "Cookie"}
 	if errs := Validate(platform); len(errs) != 0 {
 		t.Fatalf("Cookie stays allowed on platform routes, got %v", errs)
@@ -389,5 +407,158 @@ func TestValidate_RoleOverlap(t *testing.T) {
 	}
 	if errs := Validate(identical); len(errs) != 0 {
 		t.Fatalf("identical rules on overlapping routes are harmless, got %v", errs)
+	}
+}
+
+// --- Gap 3 (27-REVIEW CR-02, WR-03, WR-01): protected stays protected ---
+
+// TestCompileSkipGlob_MatchesPluginSemantics copies the cases of
+// plugins/jwt-headers/matchers_test.go: the validator is only as good as its
+// agreement with the matcher the plugins run.
+func TestCompileSkipGlob_MatchesPluginSemantics(t *testing.T) {
+	cases := []struct {
+		glob, path string
+		want       bool
+	}{
+		{"/api/*", "/api", true},
+		{"/api/*", "/api/a", true},
+		{"/api/*", "/api/a/b", true},
+		{"/auth/login/*", "/auth/login/keycloak", true},
+		{"/a/*/b", "/a/x/b", true},
+		{"/a/*/b", "/a/x/y/b", false},
+		{"/vitxo-ms-auth/api/v1/*/managers/*", "/vitxo-ms-auth/api/v1/2f1c/managers/register", true},
+		{"/vitxo-ms-auth/api/v1/*/managers/*", "/vitxo-ms-auth/api/v1/2f1c/managers", true},
+		{"/vitxo-ms-auth/api/v1/*/managers/*", "/vitxo-ms-auth/api/v1/a/b/managers/register", false},
+		{"/vitxo-ms-auth/api/v1/*/managers/*", "/vitxo-ms-auth/api/v1/2f1c/bettors/register", false},
+		{"/vitxo-ms-auth/swagger-ui.html", "/vitxo-ms-auth/swagger-uiXhtml", false},
+		{"/auth/session", "/auth/session", true},
+		{"/auth/session", "/auth/session/x", false},
+	}
+	for _, tc := range cases {
+		if got := compileSkipGlob(tc.glob).MatchString(tc.path); got != tc.want {
+			t.Errorf("compileSkipGlob(%q).Match(%q) = %v, want %v", tc.glob, tc.path, got, tc.want)
+		}
+	}
+}
+
+func appEndpoint(product, path, auth string) Endpoint {
+	e := Endpoint{
+		Path: path, Method: "GET", Product: product, Auth: auth, OutputEncoding: "no-op",
+		InputHeaders: []string{"Accept"},
+	}
+	if auth == "protected" {
+		e.Roles = &RoleRule{Claim: "resource_access.app-api.roles", AnyOf: []string{"user"}}
+	}
+	return e
+}
+
+func twoApps(endpoints ...Endpoint) Spec {
+	return Spec{
+		Products: map[string]Product{
+			"evil": {Prefix: "/api", Backend: "forgeos"},
+			"flow": {Prefix: "/api/flow", Backend: "forgeos"},
+		},
+		Backends:  map[string]Backend{"forgeos": {HostDefault: "http://x:8080", HostEnv: "FORGEOS_HOST"}},
+		Endpoints: endpoints,
+	}
+}
+
+func TestValidate_PublicCatchAllExemptsProtected(t *testing.T) {
+	s := twoApps(appEndpoint("evil", "/{anything}", "public"), appEndpoint("flow", "/whoami", "protected"))
+	assertErrContains(t, Validate(s), "also exempts protected /api/flow/whoami")
+}
+
+func TestValidate_PublicParamPrefixExemptsDeeperProtected(t *testing.T) {
+	s := twoApps(appEndpoint("flow", "/files/{id}", "public"), appEndpoint("flow", "/files/{id}/content", "protected"))
+	assertErrContains(t, Validate(s), "also exempts protected /api/flow/files/{id}/content")
+}
+
+func TestValidate_ProtectedTemplateCoversPublicLiteral(t *testing.T) {
+	s := twoApps(appEndpoint("flow", "/x/{id}", "protected"), appEndpoint("flow", "/x/abc", "public"))
+	assertErrContains(t, Validate(s), "also matches public path /api/flow/x/abc")
+}
+
+func TestValidate_DisjointPublicAndProtectedPass(t *testing.T) {
+	s := twoApps(appEndpoint("evil", "/ping", "public"), appEndpoint("evil", "/projects", "protected"))
+	if errs := Validate(s); len(errs) != 0 {
+		t.Fatalf("disjoint public and protected routes must pass, got %v", errs)
+	}
+}
+
+func TestValidate_ProtectedNeedsRolesOrWaiver(t *testing.T) {
+	s := protectedBase()
+	assertErrContains(t, Validate(s), "protected endpoint needs roles or roles_waiver")
+
+	waived := protectedBase()
+	waived.Endpoints[0].RolesWaiver = "machine-to-machine route, the service checks the client"
+	if errs := Validate(waived); len(errs) != 0 {
+		t.Fatalf("a waiver must satisfy the rule, got %v", errs)
+	}
+}
+
+func TestValidate_CookieOnAnyAppEndpoint(t *testing.T) {
+	app := twoApps(appEndpoint("evil", "/ping", "public"))
+	app.Endpoints[0].InputHeaders = []string{"Accept", "Cookie"}
+	assertErrContains(t, Validate(app), "Cookie must not reach an application backend")
+
+	platform := appSpec()
+	platform.Endpoints[0].InputHeaders = []string{"Accept", "Cookie"}
+	if errs := Validate(platform); len(errs) != 0 {
+		t.Fatalf("Cookie stays allowed on public platform routes, got %v", errs)
+	}
+}
+
+func TestValidate_IdentityHeaderOnPublicEndpoint(t *testing.T) {
+	s := appSpec()
+	s.Endpoints[0].InputHeaders = []string{"Accept", "X-User-Id"}
+	assertErrContains(t, Validate(s), `public endpoint must not forward identity header "X-User-Id"`)
+}
+
+// The plugin injects these headers only on routes it does not skip. On a public
+// route it skips, so whatever the caller sent reaches the backend unchanged.
+func TestIdentityHeaders_MatchJwtClaimsToHeaders(t *testing.T) {
+	raw, err := os.ReadFile("../../config/settings/jwt.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		ClaimsToHeaders []struct {
+			Header string `json:"header"`
+		} `json:"claims_to_headers"`
+		IPHeaderName string `json:"ip_header_name"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{strings.ToLower(cfg.IPHeaderName)}
+	for _, c := range cfg.ClaimsToHeaders {
+		want = append(want, strings.ToLower(c.Header))
+	}
+	sort.Strings(want)
+	got := append([]string(nil), identityHeaders...)
+	sort.Strings(got)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("identityHeaders %v drifted from jwt.json claims_to_headers + ip_header_name %v", got, want)
+	}
+}
+
+func readSpec(t *testing.T, path string) NamedSpec {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NamedSpec{Name: path, Raw: raw}
+}
+
+func TestGenerateSpecs_CraftedCatchAllRejected(t *testing.T) {
+	mergeErr(t, []NamedSpec{readSpec(t, "../../endpoints.yaml"), readSpec(t, "testdata/crafted.catchall.app.yaml")},
+		"also exempts protected /api/norole/{id}", "needs roles or roles_waiver")
+}
+
+func TestGenerateSpecs_RealCatalogueAccepted(t *testing.T) {
+	specs := []NamedSpec{readSpec(t, "../../endpoints.yaml"), readSpec(t, "testdata/sample.app.yaml")}
+	if _, err := GenerateSpecs(specs, nil); err != nil {
+		t.Fatalf("the sample catalogue must pass, got %v", err)
 	}
 }
